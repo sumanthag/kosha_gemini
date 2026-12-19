@@ -45,6 +45,7 @@ class HomePreferencesRepository(private val context: Context) {
         val HOME_RADIUS = floatPreferencesKey("home_radius_meters")
         val HOME_LABEL = stringPreferencesKey("home_address_label")
         val GEOFENCE_ENABLED = booleanPreferencesKey("geofence_enabled")
+        val PERMISSION_GUIDE_SEEN = booleanPreferencesKey("permission_guide_seen")
 
         val IS_AWAY = booleanPreferencesKey("session_is_away")
         val NOTIF_ACTIVE = booleanPreferencesKey("session_notif_active")
@@ -73,6 +74,16 @@ class HomePreferencesRepository(private val context: Context) {
             lastEventSummary = prefs[Keys.LAST_EVENT_SUMMARY] ?: "Ready once Home is set",
             snoozedUntilMs = prefs[Keys.SNOOZED_UNTIL_MS] ?: 0L
         )
+    }
+
+    val permissionGuideSeenFlow: Flow<Boolean> = context.koshaPrefsDataStore.data.map { prefs ->
+        prefs[Keys.PERMISSION_GUIDE_SEEN] ?: false
+    }
+
+    suspend fun setPermissionGuideSeen(seen: Boolean) {
+        context.koshaPrefsDataStore.edit { prefs ->
+            prefs[Keys.PERMISSION_GUIDE_SEEN] = seen
+        }
     }
 
     suspend fun getHomeConfig(): HomeGeofenceConfig = homeConfigFlow.first()

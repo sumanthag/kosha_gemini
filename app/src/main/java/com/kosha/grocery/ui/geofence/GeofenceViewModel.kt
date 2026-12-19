@@ -20,9 +20,22 @@ import kotlinx.coroutines.launch
 data class PermissionStatus(
     val notificationsGranted: Boolean = false,
     val fineLocationGranted: Boolean = false,
-    val backgroundLocationGranted: Boolean = false
+    val backgroundLocationGranted: Boolean = false,
+    val batteryUnrestricted: Boolean = false
 ) {
-    val allReady: Boolean get() = notificationsGranted && fineLocationGranted && backgroundLocationGranted
+    val allReady: Boolean
+        get() = notificationsGranted &&
+            fineLocationGranted &&
+            backgroundLocationGranted &&
+            batteryUnrestricted
+
+    val readyCount: Int
+        get() = listOf(
+            notificationsGranted,
+            fineLocationGranted,
+            backgroundLocationGranted,
+            batteryUnrestricted
+        ).count { it }
 }
 
 data class GeofenceUiState(
@@ -30,6 +43,8 @@ data class GeofenceUiState(
     val session: ReminderSessionState = ReminderSessionState(),
     val pendingItemCount: Int = 0,
     val permissions: PermissionStatus = PermissionStatus(),
+    val isOnePlusDevice: Boolean = false,
+    val permissionGuideSeen: Boolean = true,
     val isCapturingLocation: Boolean = false,
     val statusBanner: String? = null
 )
@@ -51,6 +66,7 @@ class GeofenceViewModel(
         preferencesRepository.reminderSessionFlow,
         groceryRepository.uncheckedCount,
         permissionsFlow,
+        preferencesRepository.permissionGuideSeenFlow,
         capturingFlow,
         bannerFlow
     ) { values ->
@@ -59,20 +75,32 @@ class GeofenceViewModel(
             session = values[1] as ReminderSessionState,
             pendingItemCount = values[2] as Int,
             permissions = values[3] as PermissionStatus,
-            isCapturingLocation = values[4] as Boolean,
-            statusBanner = values[5] as String?
+            isOnePlusDevice = geofenceManager.isOnePlusDevice(),
+            permissionGuideSeen = values[4] as Boolean,
+            isCapturingLocation = values[5] as Boolean,
+            statusBanner = values[6] as String?
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = GeofenceUiState(permissions = readPermissions())
+        initialValue = GeofenceUiState(
+            permissions = readPermissions(),
+            isOnePlusDevice = geofenceManager.isOnePlusDevice()
+        )
     )
 
     private fun readPermissions(): PermissionStatus = PermissionStatus(
         notificationsGranted = notificationManager.canPostNotifications(),
         fineLocationGranted = geofenceManager.hasFineLocationPermission(),
-        backgroundLocationGranted = geofenceManager.hasBackgroundLocationPermission()
+        backgroundLocationGranted = geofenceManager.hasBackgroundLocationPermission(),
+        batteryUnrestricted = geofenceManager.isIgnoringBatteryOptimizations()
     )
+
+    fun markPermissionGuideSeen() {
+        viewModelScope.launch {
+            preferencesRepository.setPermissionGuideSeen(true)
+        }
+    }
 
     fun refreshPermissions() {
         val updated = readPermissions()

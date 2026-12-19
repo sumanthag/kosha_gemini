@@ -21,6 +21,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -33,6 +36,7 @@ import androidx.navigation.compose.rememberNavController
 import com.kosha.grocery.geofence.ReminderNotificationManager
 import com.kosha.grocery.ui.geofence.GeofenceScreen
 import com.kosha.grocery.ui.geofence.GeofenceViewModel
+import com.kosha.grocery.ui.geofence.PermissionGuideScreen
 import com.kosha.grocery.ui.list.GroceryListScreen
 import com.kosha.grocery.ui.list.GroceryListViewModel
 import com.kosha.grocery.ui.theme.KoshaTheme
@@ -106,6 +110,23 @@ private fun KoshaRootApp(container: KoshaContainer) {
 
     val listState by listViewModel.uiState.collectAsStateWithLifecycle()
     val geofenceState by geofenceViewModel.uiState.collectAsStateWithLifecycle()
+    var showGuideManually by rememberSaveable { mutableStateOf(false) }
+
+    val showPermissionGuide = showGuideManually ||
+        (!geofenceState.permissionGuideSeen && !geofenceState.permissions.allReady)
+
+    if (showPermissionGuide) {
+        PermissionGuideScreen(
+            permissions = geofenceState.permissions,
+            isOnePlusDevice = geofenceState.isOnePlusDevice,
+            onRefreshPermissions = geofenceViewModel::refreshPermissions,
+            onFinish = {
+                showGuideManually = false
+                geofenceViewModel.markPermissionGuideSeen()
+            }
+        )
+        return
+    }
 
     fun navigateTo(route: String) {
         navController.navigate(route) {
@@ -205,6 +226,7 @@ private fun KoshaRootApp(container: KoshaContainer) {
                     onToggleEnabled = geofenceViewModel::toggleGeofenceEnabled,
                     onSimulateLeave = geofenceViewModel::simulateLeaveHome,
                     onSimulateReturn = geofenceViewModel::simulateReturnHome,
+                    onOpenPermissionGuide = { showGuideManually = true },
                     onClearBanner = geofenceViewModel::clearBanner
                 )
             }

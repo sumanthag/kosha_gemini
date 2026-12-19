@@ -24,9 +24,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocationOn
@@ -83,6 +84,7 @@ fun GeofenceScreen(
     onToggleEnabled: (Boolean) -> Unit,
     onSimulateLeave: () -> Unit,
     onSimulateReturn: () -> Unit,
+    onOpenPermissionGuide: () -> Unit,
     onClearBanner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -151,7 +153,7 @@ fun GeofenceScreen(
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.largeTopAppBarColors(
+                colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 )
@@ -201,6 +203,8 @@ fun GeofenceScreen(
             item(key = "permissions") {
                 PermissionsCard(
                     permissions = uiState.permissions,
+                    isOnePlusDevice = uiState.isOnePlusDevice,
+                    onOpenVisualGuide = onOpenPermissionGuide,
                     onRequestNotifications = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -229,6 +233,9 @@ fun GeofenceScreen(
                         } else {
                             openAppSettings()
                         }
+                    },
+                    onRequestBatteryUnrestricted = {
+                        requestIgnoreBatteryOptimizations(context)
                     }
                 )
             }
@@ -278,7 +285,7 @@ private fun RadarHeroCard(
 
     val icon = when {
         uiState.session.isNotificationActive -> Icons.Rounded.NotificationsActive
-        uiState.session.isAwayFromHome -> Icons.Rounded.DirectionsWalk
+        uiState.session.isAwayFromHome -> Icons.AutoMirrored.Rounded.DirectionsWalk
         uiState.homeConfig.isEnabled && uiState.homeConfig.hasLocation -> Icons.Rounded.Home
         else -> Icons.Rounded.Radar
     }
@@ -474,9 +481,12 @@ private fun HomeLocationSetupCard(
 @Composable
 private fun PermissionsCard(
     permissions: PermissionStatus,
+    isOnePlusDevice: Boolean,
+    onOpenVisualGuide: () -> Unit,
     onRequestNotifications: () -> Unit,
     onRequestFineLocation: () -> Unit,
-    onRequestBackgroundLocation: () -> Unit
+    onRequestBackgroundLocation: () -> Unit,
+    onRequestBatteryUnrestricted: () -> Unit
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -487,7 +497,47 @@ private fun PermissionsCard(
             modifier = Modifier.padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Permission Readiness", style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("Permission Readiness", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "${permissions.readyCount} of 4 ready",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (permissions.allReady) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+
+                Surface(
+                    onClick = onOpenVisualGuide,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Why needed?",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
 
             PermissionRow(
                 title = "Silent Notifications",
@@ -511,6 +561,18 @@ private fun PermissionsCard(
                 granted = permissions.backgroundLocationGranted,
                 actionLabel = "Grant",
                 onAction = onRequestBackgroundLocation
+            )
+
+            PermissionRow(
+                title = "Unrestricted Battery",
+                subtitle = if (isOnePlusDevice) {
+                    "Prevents OnePlus OxygenOS from freezing Home Radar in the background"
+                } else {
+                    "Prevents Android Doze from delaying exit & auto-dismiss reminders"
+                },
+                granted = permissions.batteryUnrestricted,
+                actionLabel = "Fix",
+                onAction = onRequestBatteryUnrestricted
             )
         }
     }
@@ -600,7 +662,7 @@ private fun PilotSimulatorCard(
                     shape = RoundedCornerShape(18.dp),
                     contentPadding = PaddingValues(vertical = 12.dp)
                 ) {
-                    Icon(Icons.Rounded.DirectionsWalk, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Rounded.DirectionsWalk, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Simulate Leave")
                 }
