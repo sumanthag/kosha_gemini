@@ -521,7 +521,7 @@ private fun DetectionModeSelectorCard(
 
             val helper = when (selectedMode) {
                 DetectionMode.GEOFENCE -> "Uses Android's low-power GPS geofence (~150 m). No persistent status notification."
-                DetectionMode.WIFI -> "Detects leaving 60 s after dropping off Home Wi-Fi and auto-dismisses within seconds of reconnecting back home."
+                DetectionMode.WIFI -> "Detects leaving 10 s after dropping off Home Wi-Fi (then applies your exit delay) and triggers back-home wrap-up within seconds of reconnecting."
                 DetectionMode.BOTH -> "Hybrid: whichever triggers first posts one deduplicated reminder; great for comparing Wi-Fi vs. Geofence in Field Diagnostics!"
             }
             Text(
@@ -663,7 +663,7 @@ private fun HomeWifiSetupCard(
             }
 
             Text(
-                text = "Includes a 60 s disconnect debounce (ignores brief router blips) and skips triggering if you manually turn Wi-Fi off at home.",
+                text = "Includes a 10 s blip filter (ignores brief router handoffs) before your exit delay starts, and skips triggering if you manually turn Wi-Fi off at home.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

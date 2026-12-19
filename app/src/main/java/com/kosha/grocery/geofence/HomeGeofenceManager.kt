@@ -33,7 +33,7 @@ class HomeGeofenceManager(private val context: Context) {
 
     companion object {
         const val HOME_GEOFENCE_ID = "kosha_home_geofence"
-        private const val GEOFENCE_RESPONSIVENESS_MS = 60_000
+        private const val GEOFENCE_RESPONSIVENESS_MS = 5_000
     }
 
     private val geofencingClient: GeofencingClient = LocationServices.getGeofencingClient(context)
@@ -100,7 +100,7 @@ class HomeGeofenceManager(private val context: Context) {
             .build()
 
         val request = GeofencingRequest.Builder()
-            .setInitialTrigger(0)
+            .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER)
             .addGeofence(geofence)
             .build()
 

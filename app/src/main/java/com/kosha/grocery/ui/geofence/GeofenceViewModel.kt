@@ -141,13 +141,20 @@ class GeofenceViewModel(
         WifiHomeHelper.readCurrentWifiSsid(appContext).getOrNull()
 
     fun refreshPermissions() {
+        val previous = permissionsFlow.value
         val updated = readPermissions()
         permissionsFlow.value = updated
         currentWifiFlow.value = readCurrentWifi()
-        viewModelScope.launch {
-            val config = preferencesRepository.getHomeConfig()
-            if (config.isEnabled && config.isConfiguredForActiveMode) {
-                geofenceCoordinator.reconcileDetectionMonitors(config)
+
+        // Only re-arm geofence if background location was JUST granted.
+        // Never wipe & re-register on every ON_RESUME, as that resets GMS geofence state to UNKNOWN mid-outing.
+        val bgLocationNewlyGranted = !previous.backgroundLocationGranted && updated.backgroundLocationGranted
+        if (bgLocationNewlyGranted) {
+            viewModelScope.launch {
+                val config = preferencesRepository.getHomeConfig()
+                if (config.isEnabled && config.isConfiguredForActiveMode) {
+                    geofenceCoordinator.reconcileDetectionMonitors(config)
+                }
             }
         }
     }

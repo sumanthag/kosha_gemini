@@ -87,7 +87,8 @@ class WifiHomeMonitorService : Service() {
     companion object {
         private const val CHANNEL_ID = "kosha_wifi_radar_monitor"
         private const val SERVICE_NOTIF_ID = 4002
-        private const val DISCONNECT_DEBOUNCE_MS = 60_000L
+        // Short 10s blip filter to ignore 1-3s router handoffs; actual away wait is handled by WorkManager exit delay (default 5 min)
+        private const val DISCONNECT_BLIP_FILTER_MS = 10_000L
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -147,7 +148,7 @@ class WifiHomeMonitorService : Service() {
                 source = "WIFI",
                 eventType = "MONITOR_STARTED",
                 summary = "Watching Home Wi-Fi '$targetHomeSsid'",
-                metadata = "currentSsid=${currentSsid ?: "none"}, onHomeWifi=$currentlyOnHomeWifi, debounce=60s"
+                metadata = "currentSsid=${currentSsid ?: "none"}, onHomeWifi=$currentlyOnHomeWifi, blipFilter=10s"
             )
 
             registerWifiCallback(app)
@@ -225,8 +226,8 @@ class WifiHomeMonitorService : Service() {
                 serviceScope.launch {
                     app.container.diagnosticLogger.log(
                         source = "WIFI",
-                        eventType = "DEBOUNCE_CANCELLED",
-                        summary = "Reconnected to '$ssid' within 60s — stayed At Home"
+                        eventType = "BLIP_IGNORED",
+                        summary = "Reconnected to '$ssid' within 10s — brief Wi-Fi blip ignored"
                     )
                 }
             } else if (!wasOnHome || lastLoggedSsid != ssid) {
@@ -281,21 +282,21 @@ class WifiHomeMonitorService : Service() {
         debounceJob = serviceScope.launch {
             app.container.diagnosticLogger.log(
                 source = "WIFI",
-                eventType = "LOST_DEBOUNCE_START",
-                summary = "Disconnected from '$targetHomeSsid' — waiting 60s to confirm you left home"
+                eventType = "LOST_BLIP_WAIT",
+                summary = "Disconnected from '$targetHomeSsid' — confirming for 10s"
             )
-            delay(DISCONNECT_DEBOUNCE_MS)
+            delay(DISCONNECT_BLIP_FILTER_MS)
 
             val radioStillOn = wifiManager?.isWifiEnabled ?: true
             if (!currentlyOnHomeWifi && radioStillOn) {
                 app.container.diagnosticLogger.log(
                     source = "WIFI",
                     eventType = "EXIT_CONFIRMED",
-                    summary = "Still off '$targetHomeSsid' after 60s — triggering leave-home"
+                    summary = "Off '$targetHomeSsid' for 10s — handing off to exit reminder flow"
                 )
                 app.container.geofenceCoordinator.handleLeaveHome(
                     sourceLabel = "Wi-Fi",
-                    detail = "Disconnected from '$targetHomeSsid' for 60s"
+                    detail = "Disconnected from '$targetHomeSsid'"
                 )
             }
         }
