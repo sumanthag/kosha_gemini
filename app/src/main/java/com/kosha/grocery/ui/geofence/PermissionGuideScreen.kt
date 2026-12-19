@@ -859,7 +859,7 @@ private fun SilentReminderInfographicPage(
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(
-                text = "When you step out with items on your list, Kosha places a quiet note in your notification shade. If you head back home without opening it, Kosha dismisses it automatically.",
+                text = "Five minutes after you head out with unchecked items, Kosha places a quiet note in your shade. Back home with items left? After 90 s it gently updates to \"saved for next time\" and clears a minute later.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

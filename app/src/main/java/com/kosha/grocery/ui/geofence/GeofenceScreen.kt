@@ -44,11 +44,13 @@ import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
@@ -102,6 +104,7 @@ fun GeofenceScreen(
     uiState: GeofenceUiState,
     onRefreshPermissions: () -> Unit,
     onSelectDetectionMode: (DetectionMode) -> Unit,
+    onSelectExitDelay: (Int) -> Unit,
     onCaptureHomeLocation: () -> Unit,
     onCaptureHomeWifi: () -> Unit,
     onRadiusChangeFinished: (Float) -> Unit,
@@ -212,6 +215,13 @@ fun GeofenceScreen(
                 DetectionModeSelectorCard(
                     selectedMode = uiState.homeConfig.detectionMode,
                     onSelectMode = onSelectDetectionMode
+                )
+            }
+
+            item(key = "timing_rules") {
+                ReminderTimingCard(
+                    exitDelayMinutes = uiState.homeConfig.exitDelayMinutes,
+                    onSelectExitDelay = onSelectExitDelay
                 )
             }
 
@@ -370,6 +380,8 @@ private fun RadarHeroCard(
 
     val modeLabel = uiState.homeConfig.detectionMode.label
     val title = when {
+        uiState.session.isReturnWrapUpPending -> "Back Home · Updating in 90s"
+        uiState.session.isExitDelayPending -> "Away · Reminder Queued"
         uiState.session.isNotificationActive -> "Out · Silent Reminder Active"
         uiState.session.isAwayFromHome -> "Away from Home"
         armed -> "At Home · $modeLabel Armed"
@@ -506,6 +518,62 @@ private fun DetectionModeSelectorCard(
             }
             Text(
                 text = helper,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReminderTimingCard(
+    exitDelayMinutes: Int,
+    onSelectExitDelay: (Int) -> Unit
+) {
+    val options = listOf(0, 2, 5, 10)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Timer,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text("Reminder Timing", style = MaterialTheme.typography.titleMedium)
+            }
+
+            Text(
+                text = "Wait after leaving home before nudging (skips quick errands if you return early):",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                options.forEach { mins ->
+                    FilterChip(
+                        selected = exitDelayMinutes == mins,
+                        onClick = { onSelectExitDelay(mins) },
+                        label = { Text(if (mins == 0) "Instant" else "${mins} min") },
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = "On returning home with unchecked items: waits 90 s → updates to \"Back home · saved for next time\" → clears automatically after 1 min.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -875,6 +943,7 @@ private fun DiagnosticEventRow(
         "WIFI" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
         "NOTIF" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
         "MARKER" -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
+        "TIMER" -> MaterialTheme.colorScheme.tertiary to MaterialTheme.colorScheme.onTertiary
         else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -1098,7 +1167,7 @@ private fun PilotSimulatorCard(
             }
 
             Text(
-                text = "Test leaving home (posts a silent notification if your list has items) and coming back home (auto-dismisses if you didn't touch it).",
+                text = "Preview the full lifecycle in fast-forward: Simulate Leave posts the silent reminder immediately; Simulate Return waits 3s, morphs it into \"Back home · saved for next time\", and clears it 5s later (real-world uses 5 min / 90s / 60s).",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1132,7 +1201,7 @@ private fun PilotSimulatorCard(
 
             val hint = when {
                 pendingCount == 0 -> "Tip: Add 1–2 items on the Pantry tab first, then tap Simulate Leave."
-                isReminderActive -> "Silent reminder is live in your notification shade. Don't tap it, then hit Simulate Return to watch it vanish!"
+                isReminderActive -> "Silent reminder is live in your shade! Tap Simulate Return and pull down the shade to watch it morph to \"Back home\" after 3s and vanish 5s later."
                 isAway -> "Marked away from home."
                 else -> "Ready with $pendingCount queued item(s)."
             }

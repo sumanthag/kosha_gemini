@@ -180,6 +180,22 @@ class GeofenceViewModel(
         }
     }
 
+    fun selectExitDelayMinutes(minutes: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setExitDelayMinutes(minutes)
+            diagnosticLogger.log(
+                source = "SYSTEM",
+                eventType = "EXIT_DELAY_CHANGED",
+                summary = "Exit reminder delay set to ${if (minutes == 0) "Instant" else "$minutes min"}"
+            )
+            bannerFlow.value = if (minutes == 0) {
+                "Reminder will post immediately on exit."
+            } else {
+                "Reminder will wait $minutes min after leaving home."
+            }
+        }
+    }
+
     fun captureCurrentWifiAsHome() {
         viewModelScope.launch {
             val result = WifiHomeHelper.readCurrentWifiSsid(appContext)

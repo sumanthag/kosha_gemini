@@ -19,6 +19,10 @@ class GeofenceEventCoordinator(
 ) {
     companion object {
         private const val SNOOZE_FOUR_HOURS_MS = 4 * 60 * 60 * 1000L
+        const val REAL_RETURN_SETTLE_SECONDS = 90L
+        const val REAL_WRAPUP_CLEAR_SECONDS = 60L
+        private const val SIM_RETURN_SETTLE_SECONDS = 3L
+        private const val SIM_WRAPUP_CLEAR_SECONDS = 5L
     }
 
     suspend fun handleLeaveHome(
@@ -27,8 +31,14 @@ class GeofenceEventCoordinator(
         detail: String = ""
     ): String {
         val unchecked = groceryRepository.getUncheckedItems()
+        val config = preferencesRepository.getHomeConfig()
         val now = System.currentTimeMillis()
         val beforeSession = preferencesRepository.getReminderSession()
+
+        // Leaving home cancels any lingering "welcome back" return timers
+        ReminderTimerWorker.cancelReturnTimers(context)
+
+        val exitDelaySeconds = if (simulated) 0L else config.exitDelayMinutes * 60L
         var decision = ReminderDecision.NONE
         var summary = ""
 
@@ -37,6 +47,7 @@ class GeofenceEventCoordinator(
                 current = current,
                 pendingItemCount = unchecked.size,
                 nowMs = now,
+                exitDelaySeconds = exitDelaySeconds,
                 simulated = simulated,
                 sourceLabel = sourceLabel
             )
@@ -61,39 +72,98 @@ class GeofenceEventCoordinator(
             return "Already marked away from home ($sourceLabel logged)."
         }
 
-        if (decision == ReminderDecision.POST_SILENT_REMINDER) {
-            val posted = notificationManager.showSilentReminder(unchecked)
-            if (!posted) {
-                preferencesRepository.updateReminderSession { current ->
-                    current.copy(
-                        isNotificationActive = false,
-                        lastEventSummary = "Left home ($sourceLabel) — notification permission missing"
-                    )
-                }
-                diagnosticLogger.log(
-                    source = "NOTIF",
-                    eventType = "POST_FAILED_PERMISSION",
-                    summary = "Could not post silent reminder (permission missing)",
-                    metadata = "source=$sourceLabel, pending=${unchecked.size}"
+        when (decision) {
+            ReminderDecision.SCHEDULE_DELAYED_EXIT_REMINDER -> {
+                ReminderTimerWorker.scheduleExitDelay(
+                    context = context,
+                    delaySeconds = exitDelaySeconds,
+                    sourceLabel = sourceLabel,
+                    simulated = simulated
                 )
-                return "Notification permission needed to post silent reminder."
+                diagnosticLogger.log(
+                    source = "TIMER",
+                    eventType = "EXIT_DELAY_SCHEDULED",
+                    summary = "Queued silent reminder in ${config.exitDelayMinutes} min via $sourceLabel",
+                    metadata = "delaySec=$exitDelaySeconds, pending=${unchecked.size}${if (detail.isNotBlank()) ", $detail" else ""}"
+                )
             }
-            diagnosticLogger.log(
-                source = "NOTIF",
-                eventType = "SILENT_POSTED",
-                summary = "Silent reminder posted via $sourceLabel (${unchecked.size} items)",
-                metadata = "items=[${unchecked.take(5).joinToString { it.name }}]${if (detail.isNotBlank()) ", $detail" else ""}"
-            )
-        } else {
-            diagnosticLogger.log(
-                source = sourceTag,
-                eventType = "EXIT_NO_NOTIF",
-                summary = summary,
-                metadata = "pending=${unchecked.size}${if (detail.isNotBlank()) ", $detail" else ""}"
-            )
+
+            ReminderDecision.POST_SILENT_REMINDER -> {
+                val posted = postAwaySilentNotification(unchecked, sourceLabel, detail)
+                if (!posted) return "Notification permission needed to post silent reminder."
+            }
+
+            else -> {
+                diagnosticLogger.log(
+                    source = sourceTag,
+                    eventType = "EXIT_NO_NOTIF",
+                    summary = summary,
+                    metadata = "pending=${unchecked.size}${if (detail.isNotBlank()) ", $detail" else ""}"
+                )
+            }
         }
 
         return summary
+    }
+
+    suspend fun onExitDelayTimerFired(sourceLabel: String) {
+        val unchecked = groceryRepository.getUncheckedItems()
+        val now = System.currentTimeMillis()
+        var decision = ReminderDecision.NONE
+        var summary = ""
+
+        preferencesRepository.updateReminderSession { current ->
+            val result = ReminderStateMachine.onExitDelayElapsed(
+                current = current,
+                pendingItemCount = unchecked.size,
+                nowMs = now,
+                sourceLabel = sourceLabel
+            )
+            decision = result.decision
+            summary = result.nextState.lastEventSummary
+            result.nextState
+        }
+
+        if (decision == ReminderDecision.POST_SILENT_REMINDER) {
+            postAwaySilentNotification(unchecked, sourceLabel, "after exit delay")
+        } else {
+            diagnosticLogger.log(
+                source = "TIMER",
+                eventType = "EXIT_DELAY_SKIPPED",
+                summary = summary,
+                metadata = "pending=${unchecked.size}"
+            )
+        }
+    }
+
+    private suspend fun postAwaySilentNotification(
+        unchecked: List<com.kosha.grocery.data.local.GroceryItemEntity>,
+        sourceLabel: String,
+        detail: String
+    ): Boolean {
+        val posted = notificationManager.showSilentReminder(unchecked)
+        if (!posted) {
+            preferencesRepository.updateReminderSession { current ->
+                current.copy(
+                    isNotificationActive = false,
+                    lastEventSummary = "Left home ($sourceLabel) — notification permission missing"
+                )
+            }
+            diagnosticLogger.log(
+                source = "NOTIF",
+                eventType = "POST_FAILED_PERMISSION",
+                summary = "Could not post silent reminder (permission missing)",
+                metadata = "source=$sourceLabel, pending=${unchecked.size}"
+            )
+            return false
+        }
+        diagnosticLogger.log(
+            source = "NOTIF",
+            eventType = "SILENT_POSTED",
+            summary = "Silent reminder posted via $sourceLabel (${unchecked.size} items)",
+            metadata = "items=[${unchecked.take(5).joinToString { it.name }}]${if (detail.isNotBlank()) ", $detail" else ""}"
+        )
+        return true
     }
 
     suspend fun handleReturnHome(
@@ -101,6 +171,7 @@ class GeofenceEventCoordinator(
         sourceLabel: String = if (simulated) "Simulator" else "Geofence",
         detail: String = ""
     ): String {
+        val unchecked = groceryRepository.getUncheckedItems()
         val now = System.currentTimeMillis()
         val beforeSession = preferencesRepository.getReminderSession()
         var decision = ReminderDecision.NONE
@@ -109,6 +180,7 @@ class GeofenceEventCoordinator(
         preferencesRepository.updateReminderSession { current ->
             val result = ReminderStateMachine.onGeofenceEnter(
                 current = current,
+                pendingItemCount = unchecked.size,
                 nowMs = now,
                 simulated = simulated,
                 sourceLabel = sourceLabel
@@ -124,26 +196,119 @@ class GeofenceEventCoordinator(
             else -> "GEOFENCE"
         }
 
-        if (decision == ReminderDecision.AUTO_DISMISS_UNTOUCHED_ON_RETURN) {
-            notificationManager.cancelReminder()
-            diagnosticLogger.log(
-                source = "NOTIF",
-                eventType = "AUTO_DISMISSED_HOME",
-                summary = "Untouched silent reminder auto-dismissed on return ($sourceLabel)",
-                metadata = detail
-            )
-        } else if (beforeSession.isAwayFromHome || simulated) {
-            diagnosticLogger.log(
-                source = sourceTag,
-                eventType = "ENTER_HOME",
-                summary = summary,
-                metadata = "wasNotifActive=${beforeSession.isNotificationActive}, wasInteracted=${beforeSession.userInteracted}${if (detail.isNotBlank()) ", $detail" else ""}"
-            )
+        when (decision) {
+            ReminderDecision.CANCEL_PENDING_EXIT_TIMER -> {
+                ReminderTimerWorker.cancelExitDelay(context)
+                diagnosticLogger.log(
+                    source = "TIMER",
+                    eventType = "EXIT_DELAY_CANCELLED",
+                    summary = "Returned home ($sourceLabel) before delay elapsed — no reminder posted",
+                    metadata = detail
+                )
+            }
+
+            ReminderDecision.SCHEDULE_RETURN_WRAPUP -> {
+                ReminderTimerWorker.cancelExitDelay(context)
+                val settleSeconds = if (simulated) SIM_RETURN_SETTLE_SECONDS else REAL_RETURN_SETTLE_SECONDS
+                ReminderTimerWorker.scheduleReturnWrapUp(
+                    context = context,
+                    delaySeconds = settleSeconds,
+                    simulated = simulated
+                )
+                diagnosticLogger.log(
+                    source = "TIMER",
+                    eventType = "RETURN_WRAPUP_SCHEDULED",
+                    summary = "Returned home ($sourceLabel) — will show 'Back home' note in ${settleSeconds}s",
+                    metadata = "pending=${unchecked.size}${if (detail.isNotBlank()) ", $detail" else ""}"
+                )
+            }
+
+            ReminderDecision.AUTO_DISMISS_LIST_CLEARED -> {
+                ReminderTimerWorker.cancelAllTimers(context)
+                notificationManager.cancelReminder()
+                diagnosticLogger.log(
+                    source = "NOTIF",
+                    eventType = "CLEARED_ON_RETURN",
+                    summary = "Returned home ($sourceLabel) with empty list — reminder cleared",
+                    metadata = detail
+                )
+            }
+
+            else -> {
+                if (beforeSession.isAwayFromHome || simulated) {
+                    diagnosticLogger.log(
+                        source = sourceTag,
+                        eventType = "ENTER_HOME",
+                        summary = summary,
+                        metadata = "wasNotifActive=${beforeSession.isNotificationActive}, wasInteracted=${beforeSession.userInteracted}${if (detail.isNotBlank()) ", $detail" else ""}"
+                    )
+                }
+            }
         }
         return summary
     }
 
-    // Legacy aliases preserved for cleanliness
+    suspend fun onReturnWrapUpTimerFired(simulated: Boolean) {
+        val unchecked = groceryRepository.getUncheckedItems()
+        val now = System.currentTimeMillis()
+        val clearSeconds = if (simulated) SIM_WRAPUP_CLEAR_SECONDS else REAL_WRAPUP_CLEAR_SECONDS
+        val clearLabel = if (simulated) "${clearSeconds}s" else "1 min"
+
+        var decision = ReminderDecision.NONE
+        preferencesRepository.updateReminderSession { current ->
+            val result = ReminderStateMachine.onReturnWrapUpElapsed(
+                current = current,
+                pendingItemCount = unchecked.size,
+                nowMs = now,
+                clearDelayLabel = clearLabel
+            )
+            decision = result.decision
+            result.nextState
+        }
+
+        when (decision) {
+            ReminderDecision.SHOW_WELCOME_BACK_AND_SCHEDULE_CLEAR -> {
+                notificationManager.showWelcomeBackWrapUp(unchecked, clearDelayLabel = clearLabel)
+                ReminderTimerWorker.scheduleWrapUpClear(context, delaySeconds = clearSeconds)
+                diagnosticLogger.log(
+                    source = "NOTIF",
+                    eventType = "WELCOME_BACK_UPDATED",
+                    summary = "Updated reminder to 'Back home · ${unchecked.size} saved for next time' (clearing in $clearLabel)"
+                )
+            }
+
+            ReminderDecision.AUTO_DISMISS_LIST_CLEARED -> {
+                notificationManager.cancelReminder()
+                diagnosticLogger.log(
+                    source = "NOTIF",
+                    eventType = "CLEARED_EMPTY_AT_HOME",
+                    summary = "Items checked off during 90s settle — reminder cleared"
+                )
+            }
+
+            else -> Unit
+        }
+    }
+
+    suspend fun onWrapUpClearTimerFired() {
+        val now = System.currentTimeMillis()
+        var decision = ReminderDecision.NONE
+        preferencesRepository.updateReminderSession { current ->
+            val result = ReminderStateMachine.onWrapUpClearElapsed(current, now)
+            decision = result.decision
+            result.nextState
+        }
+
+        if (decision == ReminderDecision.AUTO_DISMISS_WRAPUP_COMPLETE) {
+            notificationManager.cancelReminder()
+            diagnosticLogger.log(
+                source = "NOTIF",
+                eventType = "WRAPUP_AUTO_CLEARED",
+                summary = "Auto-removed 'Back home' reminder after 1 minute"
+            )
+        }
+    }
+
     suspend fun handleGeofenceExit(simulated: Boolean = false, detail: String = ""): String =
         handleLeaveHome(
             simulated = simulated,
@@ -162,6 +327,7 @@ class GeofenceEventCoordinator(
         reason: String,
         notificationStillVisible: Boolean = false
     ) {
+        ReminderTimerWorker.cancelReturnTimers(context)
         val now = System.currentTimeMillis()
         preferencesRepository.updateReminderSession { current ->
             ReminderStateMachine.onUserInteracted(
@@ -180,6 +346,7 @@ class GeofenceEventCoordinator(
     }
 
     suspend fun handleSnooze() {
+        ReminderTimerWorker.cancelAllTimers(context)
         val now = System.currentTimeMillis()
         preferencesRepository.updateReminderSession { current ->
             ReminderStateMachine.onSnooze(
@@ -213,6 +380,7 @@ class GeofenceEventCoordinator(
 
         when (decision) {
             ReminderDecision.AUTO_DISMISS_LIST_CLEARED -> {
+                ReminderTimerWorker.cancelReturnTimers(context)
                 notificationManager.cancelReminder()
                 diagnosticLogger.log(
                     source = "NOTIF",
@@ -245,7 +413,7 @@ class GeofenceEventCoordinator(
                 diagnosticLogger.log(
                     source = "GEOFENCE",
                     eventType = "REGISTER_OK",
-                    summary = "Home geofence armed (${active.radiusMeters.toInt()}m)",
+                    summary = "Home geofence armed (${active.radiusMeters.toInt()}m, delay=${active.exitDelayMinutes}m)",
                     metadata = "lat=${active.latitude}, lng=${active.longitude}, mode=${active.detectionMode.name}"
                 )
             }.onFailure { err ->
@@ -350,7 +518,7 @@ class GeofenceEventCoordinator(
             source = "MARKER",
             eventType = "FIELD_TEST_MARK",
             summary = label,
-            metadata = "wifi=$wifiNow, $distText, mode=${config.detectionMode.name}"
+            metadata = "wifi=$wifiNow, $distText, mode=${config.detectionMode.name}, exitDelay=${config.exitDelayMinutes}m"
         )
     }
 

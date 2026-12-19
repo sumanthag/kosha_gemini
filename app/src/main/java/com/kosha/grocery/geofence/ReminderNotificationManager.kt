@@ -102,7 +102,7 @@ class ReminderNotificationManager(private val context: Context) {
 
         val inboxStyle = NotificationCompat.InboxStyle()
             .setBigContentTitle(title)
-            .setSummaryText("Silent reminder • auto-dismisses when home")
+            .setSummaryText("Silent reminder • updates when you're back home")
         items.take(6).forEach { item ->
             val line = if (item.quantityLabel != null) {
                 "• ${item.name} — ${item.quantityLabel}"
@@ -129,6 +129,78 @@ class ReminderNotificationManager(private val context: Context) {
             .setDeleteIntent(deletePendingIntent)
             .addAction(0, "Open List", contentPendingIntent)
             .addAction(0, "Snooze 4h", snoozePendingIntent)
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    fun showWelcomeBackWrapUp(
+        items: List<GroceryItemEntity>,
+        clearDelayLabel: String = "1 min"
+    ): Boolean {
+        if (items.isEmpty() || !canPostNotifications()) return false
+        ensureChannel()
+
+        val count = items.size
+        val itemWord = if (count == 1) "item" else "items"
+        val title = "Back home · $count $itemWord saved for next time"
+        val preview = items.take(4).joinToString(", ") { it.name } +
+            if (count > 4) " +${count - 4} more" else ""
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_FROM_REMINDER, true)
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            104,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val deleteIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = ACTION_DISMISSED
+        }
+        val deletePendingIntent = PendingIntent.getBroadcast(
+            context,
+            105,
+            deleteIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val inboxStyle = NotificationCompat.InboxStyle()
+            .setBigContentTitle(title)
+            .setSummaryText("Clearing automatically in $clearDelayLabel")
+        items.take(5).forEach { item ->
+            val line = if (item.quantityLabel != null) {
+                "• ${item.name} — ${item.quantityLabel}"
+            } else {
+                "• ${item.name}"
+            }
+            inboxStyle.addLine(line)
+        }
+        if (count > 5) {
+            inboxStyle.addLine("+ ${count - 5} more saved for next time")
+        }
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification_basket)
+            .setContentTitle(title)
+            .setContentText("Still unchecked: $preview · clearing in $clearDelayLabel")
+            .setStyle(inboxStyle)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(contentPendingIntent)
+            .setDeleteIntent(deletePendingIntent)
+            .addAction(0, "Review List", contentPendingIntent)
             .build()
 
         return try {

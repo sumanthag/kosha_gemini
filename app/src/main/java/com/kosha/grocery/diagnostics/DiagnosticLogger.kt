@@ -72,6 +72,7 @@ class DiagnosticLogger(
             appendLine()
             appendLine("--- Configuration ---")
             appendLine("Detection Mode: ${homeConfig.detectionMode.name}")
+            appendLine("Exit Delay: ${homeConfig.exitDelayMinutes} min | Return Wrap-up: 90s -> 60s auto-clear")
             appendLine("Radar Enabled: ${homeConfig.isEnabled}")
             appendLine("Home GPS: ${if (homeConfig.hasLocation) "${homeConfig.latitude}, ${homeConfig.longitude} (radius=${homeConfig.radiusMeters.toInt()}m, label='${homeConfig.addressLabel}')" else "NOT SET"}")
             appendLine("Home Wi-Fi SSID: ${homeConfig.homeWifiSsid.ifBlank { "NOT SET" }}")

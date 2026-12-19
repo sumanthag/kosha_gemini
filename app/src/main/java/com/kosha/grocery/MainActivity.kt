@@ -226,6 +226,7 @@ private fun KoshaRootApp(container: KoshaContainer) {
                     uiState = geofenceState,
                     onRefreshPermissions = geofenceViewModel::refreshPermissions,
                     onSelectDetectionMode = geofenceViewModel::selectDetectionMode,
+                    onSelectExitDelay = geofenceViewModel::selectExitDelayMinutes,
                     onCaptureHomeLocation = geofenceViewModel::captureCurrentLocationAsHome,
                     onCaptureHomeWifi = geofenceViewModel::captureCurrentWifiAsHome,
                     onRadiusChangeFinished = geofenceViewModel::updateRadius,

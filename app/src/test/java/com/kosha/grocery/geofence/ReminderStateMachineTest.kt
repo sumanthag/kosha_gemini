@@ -11,55 +11,101 @@ import org.junit.Test
 class ReminderStateMachineTest {
 
     @Test
-    fun exitHomeWithPendingItems_postsSilentReminder() {
-        val initial = ReminderSessionState()
-        val result = ReminderStateMachine.onGeofenceExit(
-            current = initial,
+    fun exitHomeWith5MinDelay_queuesDelayedReminderThenPostsWhenElapsed() {
+        val afterExit = ReminderStateMachine.onGeofenceExit(
+            current = ReminderSessionState(),
             pendingItemCount = 3,
-            nowMs = 1_000L
+            nowMs = 1_000L,
+            exitDelaySeconds = 300L
         )
+        assertEquals(ReminderDecision.SCHEDULE_DELAYED_EXIT_REMINDER, afterExit.decision)
+        assertTrue(afterExit.nextState.isAwayFromHome)
+        assertTrue(afterExit.nextState.isExitDelayPending)
+        assertFalse(afterExit.nextState.isNotificationActive)
 
-        assertEquals(ReminderDecision.POST_SILENT_REMINDER, result.decision)
-        assertTrue(result.nextState.isAwayFromHome)
-        assertTrue(result.nextState.isNotificationActive)
-        assertFalse(result.nextState.userInteracted)
+        val after5Min = ReminderStateMachine.onExitDelayElapsed(
+            current = afterExit.nextState,
+            pendingItemCount = 3,
+            nowMs = 301_000L,
+            sourceLabel = "Geofence"
+        )
+        assertEquals(ReminderDecision.POST_SILENT_REMINDER, after5Min.decision)
+        assertFalse(after5Min.nextState.isExitDelayPending)
+        assertTrue(after5Min.nextState.isNotificationActive)
     }
 
     @Test
-    fun exitHomeWithEmptyList_doesNotPostNotification() {
-        val initial = ReminderSessionState()
-        val result = ReminderStateMachine.onGeofenceExit(
-            current = initial,
-            pendingItemCount = 0,
-            nowMs = 1_000L
-        )
+    fun returnHomeBefore5MinDelay_cancelsSilentlyWithNoNotification() {
+        val afterExit = ReminderStateMachine.onGeofenceExit(
+            current = ReminderSessionState(),
+            pendingItemCount = 2,
+            nowMs = 1_000L,
+            exitDelaySeconds = 300L
+        ).nextState
 
+        val earlyReturn = ReminderStateMachine.onGeofenceEnter(
+            current = afterExit,
+            pendingItemCount = 2,
+            nowMs = 90_000L
+        )
+        assertEquals(ReminderDecision.CANCEL_PENDING_EXIT_TIMER, earlyReturn.decision)
+        assertFalse(earlyReturn.nextState.isAwayFromHome)
+        assertFalse(earlyReturn.nextState.isExitDelayPending)
+        assertFalse(earlyReturn.nextState.isNotificationActive)
+    }
+
+    @Test
+    fun exitHomeWithEmptyList_doesNotPostOrSchedule() {
+        val result = ReminderStateMachine.onGeofenceExit(
+            current = ReminderSessionState(),
+            pendingItemCount = 0,
+            nowMs = 1_000L,
+            exitDelaySeconds = 300L
+        )
         assertEquals(ReminderDecision.NONE, result.decision)
         assertTrue(result.nextState.isAwayFromHome)
+        assertFalse(result.nextState.isExitDelayPending)
         assertFalse(result.nextState.isNotificationActive)
     }
 
     @Test
-    fun returnHomeWithoutInteraction_autoDismissesSilentReminder() {
+    fun returnHomeWithUncheckedItems_waits90sUpdatesWelcomeBackThenClearsAfter60s() {
         val afterExit = ReminderStateMachine.onGeofenceExit(
             current = ReminderSessionState(),
-            pendingItemCount = 2,
-            nowMs = 1_000L
+            pendingItemCount = 4,
+            nowMs = 1_000L,
+            exitDelaySeconds = 0L
         ).nextState
 
-        val afterEnter = ReminderStateMachine.onGeofenceEnter(
+        val onReturn = ReminderStateMachine.onGeofenceEnter(
             current = afterExit,
-            nowMs = 5_000L
+            pendingItemCount = 4,
+            nowMs = 600_000L
         )
+        assertEquals(ReminderDecision.SCHEDULE_RETURN_WRAPUP, onReturn.decision)
+        assertFalse(onReturn.nextState.isAwayFromHome)
+        assertTrue(onReturn.nextState.isReturnWrapUpPending)
+        assertTrue(onReturn.nextState.isNotificationActive)
 
-        assertEquals(ReminderDecision.AUTO_DISMISS_UNTOUCHED_ON_RETURN, afterEnter.decision)
-        assertFalse(afterEnter.nextState.isAwayFromHome)
-        assertFalse(afterEnter.nextState.isNotificationActive)
-        assertFalse(afterEnter.nextState.userInteracted)
+        val after90s = ReminderStateMachine.onReturnWrapUpElapsed(
+            current = onReturn.nextState,
+            pendingItemCount = 4,
+            nowMs = 690_000L
+        )
+        assertEquals(ReminderDecision.SHOW_WELCOME_BACK_AND_SCHEDULE_CLEAR, after90s.decision)
+        assertFalse(after90s.nextState.isReturnWrapUpPending)
+        assertTrue(after90s.nextState.isNotificationActive)
+
+        val afterAnother60s = ReminderStateMachine.onWrapUpClearElapsed(
+            current = after90s.nextState,
+            nowMs = 750_000L
+        )
+        assertEquals(ReminderDecision.AUTO_DISMISS_WRAPUP_COMPLETE, afterAnother60s.decision)
+        assertFalse(afterAnother60s.nextState.isNotificationActive)
     }
 
     @Test
-    fun returnHomeAfterUserInteracted_resetsWithoutRedundantDismiss() {
+    fun returnHomeAfterUserDismissedNotification_resetsCleanlyWithoutRepopping() {
         val afterExit = ReminderStateMachine.onGeofenceExit(
             current = ReminderSessionState(),
             pendingItemCount = 2,
@@ -75,11 +121,11 @@ class ReminderStateMachineTest {
 
         val afterEnter = ReminderStateMachine.onGeofenceEnter(
             current = afterTap,
+            pendingItemCount = 2,
             nowMs = 5_000L
         )
-
         assertEquals(ReminderDecision.NONE, afterEnter.decision)
-        assertFalse(afterEnter.nextState.isAwayFromHome)
+        assertFalse(afterEnter.nextState.isReturnWrapUpPending)
         assertFalse(afterEnter.nextState.isNotificationActive)
     }
 
@@ -96,7 +142,6 @@ class ReminderStateMachineTest {
             pendingItemCount = 0,
             nowMs = 3_000L
         )
-
         assertEquals(ReminderDecision.AUTO_DISMISS_LIST_CLEARED, afterClear.decision)
         assertFalse(afterClear.nextState.isNotificationActive)
     }
@@ -110,13 +155,12 @@ class ReminderStateMachineTest {
         )
         assertEquals(ReminderDecision.DISMISS_SNOOZED, snoozed.decision)
 
-        // Return home while snooze is still active
         val backHomeDuringSnooze = ReminderStateMachine.onGeofenceEnter(
             current = snoozed.nextState,
+            pendingItemCount = 4,
             nowMs = 3_000L
         ).nextState
 
-        // Leave home again before snooze expires -> suppressed
         val duringSnooze = ReminderStateMachine.onGeofenceExit(
             current = backHomeDuringSnooze,
             pendingItemCount = 4,
@@ -124,9 +168,9 @@ class ReminderStateMachineTest {
         )
         assertEquals(ReminderDecision.NONE, duringSnooze.decision)
 
-        // Return home, then leave after snooze expires -> posts reminder
         val backHomeAfterSnooze = ReminderStateMachine.onGeofenceEnter(
             current = duringSnooze.nextState,
+            pendingItemCount = 4,
             nowMs = 11_500L
         ).nextState
 
