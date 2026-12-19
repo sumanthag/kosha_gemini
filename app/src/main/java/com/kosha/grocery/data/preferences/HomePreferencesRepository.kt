@@ -1,0 +1,129 @@
+package com.kosha.grocery.data.preferences
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.koshaPrefsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "kosha_home_preferences"
+)
+
+data class HomeGeofenceConfig(
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val radiusMeters: Float = 150f,
+    val addressLabel: String = "",
+    val isEnabled: Boolean = false
+) {
+    val hasLocation: Boolean get() = latitude != null && longitude != null
+}
+
+data class ReminderSessionState(
+    val isAwayFromHome: Boolean = false,
+    val isNotificationActive: Boolean = false,
+    val userInteracted: Boolean = false,
+    val lastTransitionAtMs: Long = 0L,
+    val lastEventSummary: String = "Waiting for home location setup",
+    val snoozedUntilMs: Long = 0L
+)
+
+class HomePreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val HOME_LAT = doublePreferencesKey("home_lat")
+        val HOME_LNG = doublePreferencesKey("home_lng")
+        val HOME_RADIUS = floatPreferencesKey("home_radius_meters")
+        val HOME_LABEL = stringPreferencesKey("home_address_label")
+        val GEOFENCE_ENABLED = booleanPreferencesKey("geofence_enabled")
+
+        val IS_AWAY = booleanPreferencesKey("session_is_away")
+        val NOTIF_ACTIVE = booleanPreferencesKey("session_notif_active")
+        val USER_INTERACTED = booleanPreferencesKey("session_user_interacted")
+        val LAST_TRANSITION_MS = longPreferencesKey("session_last_transition_ms")
+        val LAST_EVENT_SUMMARY = stringPreferencesKey("session_last_event_summary")
+        val SNOOZED_UNTIL_MS = longPreferencesKey("session_snoozed_until_ms")
+    }
+
+    val homeConfigFlow: Flow<HomeGeofenceConfig> = context.koshaPrefsDataStore.data.map { prefs ->
+        HomeGeofenceConfig(
+            latitude = prefs[Keys.HOME_LAT],
+            longitude = prefs[Keys.HOME_LNG],
+            radiusMeters = prefs[Keys.HOME_RADIUS] ?: 150f,
+            addressLabel = prefs[Keys.HOME_LABEL].orEmpty(),
+            isEnabled = prefs[Keys.GEOFENCE_ENABLED] ?: false
+        )
+    }
+
+    val reminderSessionFlow: Flow<ReminderSessionState> = context.koshaPrefsDataStore.data.map { prefs ->
+        ReminderSessionState(
+            isAwayFromHome = prefs[Keys.IS_AWAY] ?: false,
+            isNotificationActive = prefs[Keys.NOTIF_ACTIVE] ?: false,
+            userInteracted = prefs[Keys.USER_INTERACTED] ?: false,
+            lastTransitionAtMs = prefs[Keys.LAST_TRANSITION_MS] ?: 0L,
+            lastEventSummary = prefs[Keys.LAST_EVENT_SUMMARY] ?: "Ready once Home is set",
+            snoozedUntilMs = prefs[Keys.SNOOZED_UNTIL_MS] ?: 0L
+        )
+    }
+
+    suspend fun getHomeConfig(): HomeGeofenceConfig = homeConfigFlow.first()
+
+    suspend fun getReminderSession(): ReminderSessionState = reminderSessionFlow.first()
+
+    suspend fun saveHomeLocation(
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Float,
+        addressLabel: String,
+        enabled: Boolean
+    ) {
+        context.koshaPrefsDataStore.edit { prefs ->
+            prefs[Keys.HOME_LAT] = latitude
+            prefs[Keys.HOME_LNG] = longitude
+            prefs[Keys.HOME_RADIUS] = radiusMeters
+            prefs[Keys.HOME_LABEL] = addressLabel
+            prefs[Keys.GEOFENCE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun updateRadius(radiusMeters: Float) {
+        context.koshaPrefsDataStore.edit { prefs ->
+            prefs[Keys.HOME_RADIUS] = radiusMeters
+        }
+    }
+
+    suspend fun setGeofenceEnabled(enabled: Boolean) {
+        context.koshaPrefsDataStore.edit { prefs ->
+            prefs[Keys.GEOFENCE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun updateReminderSession(transform: (ReminderSessionState) -> ReminderSessionState) {
+        context.koshaPrefsDataStore.edit { prefs ->
+            val current = ReminderSessionState(
+                isAwayFromHome = prefs[Keys.IS_AWAY] ?: false,
+                isNotificationActive = prefs[Keys.NOTIF_ACTIVE] ?: false,
+                userInteracted = prefs[Keys.USER_INTERACTED] ?: false,
+                lastTransitionAtMs = prefs[Keys.LAST_TRANSITION_MS] ?: 0L,
+                lastEventSummary = prefs[Keys.LAST_EVENT_SUMMARY] ?: "Ready once Home is set",
+                snoozedUntilMs = prefs[Keys.SNOOZED_UNTIL_MS] ?: 0L
+            )
+            val next = transform(current)
+            prefs[Keys.IS_AWAY] = next.isAwayFromHome
+            prefs[Keys.NOTIF_ACTIVE] = next.isNotificationActive
+            prefs[Keys.USER_INTERACTED] = next.userInteracted
+            prefs[Keys.LAST_TRANSITION_MS] = next.lastTransitionAtMs
+            prefs[Keys.LAST_EVENT_SUMMARY] = next.lastEventSummary
+            prefs[Keys.SNOOZED_UNTIL_MS] = next.snoozedUntilMs
+        }
+    }
+}
