@@ -20,8 +20,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            val enableDiagnostics = (project.findProperty("kosha.enableFieldDiagnostics") as? String)
+                ?.toBooleanStrictOrNull() ?: true
+            buildConfigField("boolean", "ENABLE_FIELD_DIAGNOSTICS", enableDiagnostics.toString())
+        }
         release {
             isMinifyEnabled = false
+            buildConfigField("boolean", "ENABLE_FIELD_DIAGNOSTICS", "false")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

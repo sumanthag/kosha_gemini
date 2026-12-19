@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.kosha.grocery.BuildConfig
 import com.kosha.grocery.data.local.DiagnosticEventEntity
 import com.kosha.grocery.data.preferences.DetectionMode
 import kotlinx.coroutines.launch
@@ -316,44 +317,48 @@ fun GeofenceScreen(
                 )
             }
 
-            item(key = "diagnostics") {
-                FieldDiagnosticsCard(
-                    events = uiState.diagnosticEvents,
-                    isLoggingMarker = uiState.isLoggingMarker,
-                    onLogMarker = onLogMarker,
-                    onResetForFreshTest = onResetForFreshTest,
-                    onCopyReport = {
-                        scope.launch {
-                            val report = onBuildDiagnosticReport()
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Kosha Diagnostic Report", report))
-                            snackbarHostState.showSnackbar("Copied diagnostic report (${uiState.diagnosticEvents.size} events)")
-                        }
-                    },
-                    onShareReport = {
-                        scope.launch {
-                            val report = onBuildDiagnosticReport()
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "Kosha Field Test Diagnostic Report")
-                                putExtra(Intent.EXTRA_TEXT, report)
+            // region Field Diagnostics & Pilot Simulator (toggled by BuildConfig.ENABLE_FIELD_DIAGNOSTICS)
+            if (BuildConfig.ENABLE_FIELD_DIAGNOSTICS) {
+                item(key = "diagnostics") {
+                    FieldDiagnosticsCard(
+                        events = uiState.diagnosticEvents,
+                        isLoggingMarker = uiState.isLoggingMarker,
+                        onLogMarker = onLogMarker,
+                        onResetForFreshTest = onResetForFreshTest,
+                        onCopyReport = {
+                            scope.launch {
+                                val report = onBuildDiagnosticReport()
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Kosha Diagnostic Report", report))
+                                snackbarHostState.showSnackbar("Copied diagnostic report (${uiState.diagnosticEvents.size} events)")
                             }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share Kosha Diagnostics"))
-                        }
-                    },
-                    onClear = onClearDiagnostics
-                )
-            }
+                        },
+                        onShareReport = {
+                            scope.launch {
+                                val report = onBuildDiagnosticReport()
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Kosha Field Test Diagnostic Report")
+                                    putExtra(Intent.EXTRA_TEXT, report)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Kosha Diagnostics"))
+                            }
+                        },
+                        onClear = onClearDiagnostics
+                    )
+                }
 
-            item(key = "simulator") {
-                PilotSimulatorCard(
-                    pendingCount = uiState.pendingItemCount,
-                    isAway = uiState.session.isAwayFromHome,
-                    isReminderActive = uiState.session.isNotificationActive,
-                    onSimulateLeave = onSimulateLeave,
-                    onSimulateReturn = onSimulateReturn
-                )
+                item(key = "simulator") {
+                    PilotSimulatorCard(
+                        pendingCount = uiState.pendingItemCount,
+                        isAway = uiState.session.isAwayFromHome,
+                        isReminderActive = uiState.session.isNotificationActive,
+                        onSimulateLeave = onSimulateLeave,
+                        onSimulateReturn = onSimulateReturn
+                    )
+                }
             }
+            // endregion
 
             item(key = "roadmap") {
                 UpcomingFeaturesCard()

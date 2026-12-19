@@ -13,6 +13,7 @@ import com.kosha.grocery.data.local.DiagnosticEventEntity
 import com.kosha.grocery.data.preferences.HomeGeofenceConfig
 import com.kosha.grocery.data.preferences.ReminderSessionState
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -21,7 +22,10 @@ class DiagnosticLogger(
     private val context: Context,
     private val dao: DiagnosticDao
 ) {
-    val recentEvents: Flow<List<DiagnosticEventEntity>> = dao.observeRecent(120)
+    val isEnabled: Boolean = BuildConfig.ENABLE_FIELD_DIAGNOSTICS
+
+    val recentEvents: Flow<List<DiagnosticEventEntity>> =
+        if (isEnabled) dao.observeRecent(120) else flowOf(emptyList())
 
     suspend fun log(
         source: String,
@@ -29,6 +33,7 @@ class DiagnosticLogger(
         summary: String,
         metadata: String = ""
     ) {
+        if (!isEnabled) return
         val enrichedMeta = buildString {
             if (metadata.isNotBlank()) {
                 append(metadata)
