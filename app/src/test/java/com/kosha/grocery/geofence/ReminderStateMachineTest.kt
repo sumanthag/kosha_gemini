@@ -110,19 +110,60 @@ class ReminderStateMachineTest {
         )
         assertEquals(ReminderDecision.DISMISS_SNOOZED, snoozed.decision)
 
-        val duringSnooze = ReminderStateMachine.onGeofenceExit(
+        // Return home while snooze is still active
+        val backHomeDuringSnooze = ReminderStateMachine.onGeofenceEnter(
             current = snoozed.nextState,
+            nowMs = 3_000L
+        ).nextState
+
+        // Leave home again before snooze expires -> suppressed
+        val duringSnooze = ReminderStateMachine.onGeofenceExit(
+            current = backHomeDuringSnooze,
             pendingItemCount = 4,
             nowMs = 5_000L
         )
         assertEquals(ReminderDecision.NONE, duringSnooze.decision)
 
-        val afterSnooze = ReminderStateMachine.onGeofenceExit(
+        // Return home, then leave after snooze expires -> posts reminder
+        val backHomeAfterSnooze = ReminderStateMachine.onGeofenceEnter(
             current = duringSnooze.nextState,
+            nowMs = 11_500L
+        ).nextState
+
+        val afterSnooze = ReminderStateMachine.onGeofenceExit(
+            current = backHomeAfterSnooze,
             pendingItemCount = 4,
             nowMs = 12_000L
         )
         assertEquals(ReminderDecision.POST_SILENT_REMINDER, afterSnooze.decision)
+    }
+
+    @Test
+    fun hybridMode_secondExitSignalDoesNotDuplicateOrResetInteraction() {
+        val afterWifiExit = ReminderStateMachine.onGeofenceExit(
+            current = ReminderSessionState(),
+            pendingItemCount = 3,
+            nowMs = 1_000L,
+            sourceLabel = "Wi-Fi"
+        )
+        assertEquals(ReminderDecision.POST_SILENT_REMINDER, afterWifiExit.decision)
+
+        val afterUserTap = ReminderStateMachine.onUserInteracted(
+            current = afterWifiExit.nextState,
+            reason = "Tapped notification",
+            notificationStillVisible = false,
+            nowMs = 2_000L
+        ).nextState
+
+        val laterGpsExit = ReminderStateMachine.onGeofenceExit(
+            current = afterUserTap,
+            pendingItemCount = 3,
+            nowMs = 4_000L,
+            sourceLabel = "Geofence"
+        )
+        assertEquals(ReminderDecision.NONE, laterGpsExit.decision)
+        assertTrue(laterGpsExit.nextState.userInteracted)
+        assertFalse(laterGpsExit.nextState.isNotificationActive)
     }
 
     @Test

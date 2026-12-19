@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -98,13 +99,16 @@ private fun KoshaRootApp(container: KoshaContainer) {
             geofenceCoordinator = container.geofenceCoordinator
         )
     )
+    val appContext = LocalContext.current.applicationContext
     val geofenceViewModel: GeofenceViewModel = viewModel(
         factory = GeofenceViewModel.factory(
+            appContext = appContext,
             groceryRepository = container.groceryRepository,
             preferencesRepository = container.homePreferencesRepository,
             geofenceManager = container.geofenceManager,
             notificationManager = container.notificationManager,
-            geofenceCoordinator = container.geofenceCoordinator
+            geofenceCoordinator = container.geofenceCoordinator,
+            diagnosticLogger = container.diagnosticLogger
         )
     )
 
@@ -221,11 +225,16 @@ private fun KoshaRootApp(container: KoshaContainer) {
                 GeofenceScreen(
                     uiState = geofenceState,
                     onRefreshPermissions = geofenceViewModel::refreshPermissions,
+                    onSelectDetectionMode = geofenceViewModel::selectDetectionMode,
                     onCaptureHomeLocation = geofenceViewModel::captureCurrentLocationAsHome,
+                    onCaptureHomeWifi = geofenceViewModel::captureCurrentWifiAsHome,
                     onRadiusChangeFinished = geofenceViewModel::updateRadius,
                     onToggleEnabled = geofenceViewModel::toggleGeofenceEnabled,
                     onSimulateLeave = geofenceViewModel::simulateLeaveHome,
                     onSimulateReturn = geofenceViewModel::simulateReturnHome,
+                    onLogMarker = geofenceViewModel::logWalkTestMarker,
+                    onClearDiagnostics = geofenceViewModel::clearDiagnosticLogs,
+                    onBuildDiagnosticReport = geofenceViewModel::buildDiagnosticReportText,
                     onOpenPermissionGuide = { showGuideManually = true },
                     onClearBanner = geofenceViewModel::clearBanner
                 )

@@ -22,9 +22,19 @@ object ReminderStateMachine {
         current: ReminderSessionState,
         pendingItemCount: Int,
         nowMs: Long,
-        simulated: Boolean = false
+        simulated: Boolean = false,
+        sourceLabel: String = if (simulated) "Simulator" else "Geofence"
     ): ReminderTransitionResult {
-        val tag = if (simulated) " (simulated)" else ""
+        val tag = if (simulated) " (simulated)" else " via $sourceLabel"
+
+        // Deduplicate multi-source exit triggers (e.g., Wi-Fi already marked away before GPS geofence fired)
+        if (current.isAwayFromHome) {
+            return ReminderTransitionResult(
+                nextState = current,
+                decision = ReminderDecision.NONE
+            )
+        }
+
         if (pendingItemCount <= 0) {
             return ReminderTransitionResult(
                 nextState = current.copy(
@@ -66,9 +76,10 @@ object ReminderStateMachine {
     fun onGeofenceEnter(
         current: ReminderSessionState,
         nowMs: Long,
-        simulated: Boolean = false
+        simulated: Boolean = false,
+        sourceLabel: String = if (simulated) "Simulator" else "Geofence"
     ): ReminderTransitionResult {
-        val tag = if (simulated) " (simulated)" else ""
+        val tag = if (simulated) " (simulated)" else " via $sourceLabel"
         val shouldAutoDismiss = current.isNotificationActive && !current.userInteracted
         val summary = when {
             shouldAutoDismiss -> "Returned home$tag — untouched silent reminder auto-dismissed"

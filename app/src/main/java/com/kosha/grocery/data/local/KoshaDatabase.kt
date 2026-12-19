@@ -5,18 +5,41 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.kosha.grocery.data.model.GroceryCategory
 
 @Database(
-    entities = [GroceryItemEntity::class, ItemSuggestionEntity::class],
-    version = 1,
+    entities = [
+        GroceryItemEntity::class,
+        ItemSuggestionEntity::class,
+        DiagnosticEventEntity::class
+    ],
+    version = 2,
     exportSchema = false
 )
 @TypeConverters(KoshaTypeConverters::class)
 abstract class KoshaDatabase : RoomDatabase() {
     abstract fun groceryDao(): GroceryDao
+    abstract fun diagnosticDao(): DiagnosticDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `diagnostic_events` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `timestampMs` INTEGER NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `eventType` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `metadata` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
         val defaultSuggestions: List<ItemSuggestionEntity> = listOf(
             ItemSuggestionEntity("milk", "Milk", GroceryCategory.DAIRY, "1 L", usageCount = 12),
             ItemSuggestionEntity("eggs", "Eggs", GroceryCategory.DAIRY, "12 pcs", usageCount = 11),
@@ -37,6 +60,8 @@ abstract class KoshaDatabase : RoomDatabase() {
                 context.applicationContext,
                 KoshaDatabase::class.java,
                 "kosha_pantry.db"
-            ).build()
+            )
+                .addMigrations(MIGRATION_1_2)
+                .build()
     }
 }

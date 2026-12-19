@@ -12,20 +12,41 @@ import kotlinx.coroutines.launch
 
 class GeofenceBroadcastReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val event = GeofencingEvent.fromIntent(intent) ?: return
-        if (event.hasError()) return
-
         val app = context.applicationContext as? KoshaApplication ?: return
+        val event = GeofencingEvent.fromIntent(intent) ?: return
         val pendingResult = goAsync()
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                if (event.hasError()) {
+                    app.container.geofenceCoordinator.logRawGeofenceEvent(
+                        transitionName = "ERROR",
+                        triggerLocation = null,
+                        errorCode = event.errorCode
+                    )
+                    return@launch
+                }
+
                 when (event.geofenceTransition) {
                     Geofence.GEOFENCE_TRANSITION_EXIT -> {
-                        app.container.geofenceCoordinator.handleGeofenceExit(simulated = false)
+                        val detail = app.container.geofenceCoordinator.logRawGeofenceEvent(
+                            transitionName = "EXIT",
+                            triggerLocation = event.triggeringLocation
+                        )
+                        app.container.geofenceCoordinator.handleGeofenceExit(
+                            simulated = false,
+                            detail = detail
+                        )
                     }
                     Geofence.GEOFENCE_TRANSITION_ENTER -> {
-                        app.container.geofenceCoordinator.handleGeofenceEnter(simulated = false)
+                        val detail = app.container.geofenceCoordinator.logRawGeofenceEvent(
+                            transitionName = "ENTER",
+                            triggerLocation = event.triggeringLocation
+                        )
+                        app.container.geofenceCoordinator.handleGeofenceEnter(
+                            simulated = false,
+                            detail = detail
+                        )
                     }
                 }
             } finally {

@@ -138,7 +138,7 @@ fun GroceryListScreen(
                 },
                 actions = {
                     HomeRadarStatusPill(
-                        hasHome = uiState.homeConfig.hasLocation && uiState.homeConfig.isEnabled,
+                        hasHome = uiState.homeConfig.isConfiguredForActiveMode && uiState.homeConfig.isEnabled,
                         isAway = uiState.reminderSession.isAwayFromHome,
                         reminderActive = uiState.reminderSession.isNotificationActive,
                         onClick = onNavigateToRadar,

@@ -1,15 +1,20 @@
 package com.kosha.grocery.ui.geofence
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.kosha.grocery.data.local.DiagnosticEventEntity
+import com.kosha.grocery.data.preferences.DetectionMode
 import com.kosha.grocery.data.preferences.HomeGeofenceConfig
 import com.kosha.grocery.data.preferences.HomePreferencesRepository
 import com.kosha.grocery.data.preferences.ReminderSessionState
 import com.kosha.grocery.data.repository.GroceryRepository
+import com.kosha.grocery.diagnostics.DiagnosticLogger
 import com.kosha.grocery.geofence.GeofenceEventCoordinator
 import com.kosha.grocery.geofence.HomeGeofenceManager
 import com.kosha.grocery.geofence.ReminderNotificationManager
+import com.kosha.grocery.geofence.WifiHomeHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -45,48 +50,84 @@ data class GeofenceUiState(
     val permissions: PermissionStatus = PermissionStatus(),
     val isOnePlusDevice: Boolean = false,
     val permissionGuideSeen: Boolean = true,
+    val currentWifiSsid: String? = null,
+    val diagnosticEvents: List<DiagnosticEventEntity> = emptyList(),
     val isCapturingLocation: Boolean = false,
+    val isLoggingMarker: Boolean = false,
     val statusBanner: String? = null
 )
 
 class GeofenceViewModel(
+    private val appContext: Context,
     private val groceryRepository: GroceryRepository,
     private val preferencesRepository: HomePreferencesRepository,
     private val geofenceManager: HomeGeofenceManager,
     private val notificationManager: ReminderNotificationManager,
-    private val geofenceCoordinator: GeofenceEventCoordinator
+    private val geofenceCoordinator: GeofenceEventCoordinator,
+    private val diagnosticLogger: DiagnosticLogger
 ) : ViewModel() {
 
     private val permissionsFlow = MutableStateFlow(readPermissions())
+    private val currentWifiFlow = MutableStateFlow(readCurrentWifi())
     private val capturingFlow = MutableStateFlow(false)
+    private val loggingMarkerFlow = MutableStateFlow(false)
     private val bannerFlow = MutableStateFlow<String?>(null)
+
+    private val metaStateFlow = combine(
+        permissionsFlow,
+        currentWifiFlow,
+        preferencesRepository.permissionGuideSeenFlow,
+        capturingFlow,
+        loggingMarkerFlow,
+        bannerFlow
+    ) { arr ->
+        MetaState(
+            permissions = arr[0] as PermissionStatus,
+            currentWifiSsid = arr[1] as String?,
+            permissionGuideSeen = arr[2] as Boolean,
+            isCapturingLocation = arr[3] as Boolean,
+            isLoggingMarker = arr[4] as Boolean,
+            statusBanner = arr[5] as String?
+        )
+    }
 
     val uiState: StateFlow<GeofenceUiState> = combine(
         preferencesRepository.homeConfigFlow,
         preferencesRepository.reminderSessionFlow,
         groceryRepository.uncheckedCount,
-        permissionsFlow,
-        preferencesRepository.permissionGuideSeenFlow,
-        capturingFlow,
-        bannerFlow
-    ) { values ->
+        diagnosticLogger.recentEvents,
+        metaStateFlow
+    ) { homeConfig, session, pendingCount, events, meta ->
         GeofenceUiState(
-            homeConfig = values[0] as HomeGeofenceConfig,
-            session = values[1] as ReminderSessionState,
-            pendingItemCount = values[2] as Int,
-            permissions = values[3] as PermissionStatus,
+            homeConfig = homeConfig,
+            session = session,
+            pendingItemCount = pendingCount,
+            permissions = meta.permissions,
             isOnePlusDevice = geofenceManager.isOnePlusDevice(),
-            permissionGuideSeen = values[4] as Boolean,
-            isCapturingLocation = values[5] as Boolean,
-            statusBanner = values[6] as String?
+            permissionGuideSeen = meta.permissionGuideSeen,
+            currentWifiSsid = meta.currentWifiSsid,
+            diagnosticEvents = events,
+            isCapturingLocation = meta.isCapturingLocation,
+            isLoggingMarker = meta.isLoggingMarker,
+            statusBanner = meta.statusBanner
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = GeofenceUiState(
             permissions = readPermissions(),
-            isOnePlusDevice = geofenceManager.isOnePlusDevice()
+            isOnePlusDevice = geofenceManager.isOnePlusDevice(),
+            currentWifiSsid = readCurrentWifi()
         )
+    )
+
+    private data class MetaState(
+        val permissions: PermissionStatus,
+        val currentWifiSsid: String?,
+        val permissionGuideSeen: Boolean,
+        val isCapturingLocation: Boolean,
+        val isLoggingMarker: Boolean,
+        val statusBanner: String?
     )
 
     private fun readPermissions(): PermissionStatus = PermissionStatus(
@@ -96,27 +137,66 @@ class GeofenceViewModel(
         batteryUnrestricted = geofenceManager.isIgnoringBatteryOptimizations()
     )
 
+    private fun readCurrentWifi(): String? =
+        WifiHomeHelper.readCurrentWifiSsid(appContext).getOrNull()
+
+    fun refreshPermissions() {
+        val updated = readPermissions()
+        permissionsFlow.value = updated
+        currentWifiFlow.value = readCurrentWifi()
+        viewModelScope.launch {
+            val config = preferencesRepository.getHomeConfig()
+            if (config.isEnabled && config.isConfiguredForActiveMode) {
+                geofenceCoordinator.reconcileDetectionMonitors(config)
+            }
+        }
+    }
+
     fun markPermissionGuideSeen() {
         viewModelScope.launch {
             preferencesRepository.setPermissionGuideSeen(true)
         }
     }
 
-    fun refreshPermissions() {
-        val updated = readPermissions()
-        permissionsFlow.value = updated
-        if (updated.allReady) {
-            viewModelScope.launch {
-                val config = preferencesRepository.getHomeConfig()
-                if (config.hasLocation && config.isEnabled) {
-                    geofenceManager.registerHomeGeofence(config)
-                }
+    fun clearBanner() {
+        bannerFlow.value = null
+    }
+
+    fun selectDetectionMode(mode: DetectionMode) {
+        viewModelScope.launch {
+            preferencesRepository.setDetectionMode(mode)
+            currentWifiFlow.value = readCurrentWifi()
+            val updated = preferencesRepository.getHomeConfig()
+            diagnosticLogger.log(
+                source = "SYSTEM",
+                eventType = "MODE_CHANGED",
+                summary = "Switched detection mode to ${mode.label}"
+            )
+            if (updated.isEnabled) {
+                bannerFlow.value = geofenceCoordinator.reconcileDetectionMonitors(updated)
+            } else {
+                bannerFlow.value = "Mode set to ${mode.label}."
             }
         }
     }
 
-    fun clearBanner() {
-        bannerFlow.value = null
+    fun captureCurrentWifiAsHome() {
+        viewModelScope.launch {
+            val result = WifiHomeHelper.readCurrentWifiSsid(appContext)
+            result.onSuccess { ssid ->
+                currentWifiFlow.value = ssid
+                preferencesRepository.saveHomeWifi(ssid = ssid, enabled = true)
+                val updated = preferencesRepository.getHomeConfig()
+                diagnosticLogger.log(
+                    source = "WIFI",
+                    eventType = "HOME_WIFI_SAVED",
+                    summary = "Saved Home Wi-Fi '$ssid'"
+                )
+                bannerFlow.value = geofenceCoordinator.reconcileDetectionMonitors(updated)
+            }.onFailure { err ->
+                bannerFlow.value = err.message ?: "Could not read Wi-Fi network."
+            }
+        }
     }
 
     fun captureCurrentLocationAsHome() {
@@ -129,28 +209,19 @@ class GeofenceViewModel(
             locationResult.onSuccess { captured ->
                 val perms = readPermissions()
                 permissionsFlow.value = perms
-                val newConfig = HomeGeofenceConfig(
-                    latitude = captured.latitude,
-                    longitude = captured.longitude,
-                    radiusMeters = currentConfig.radiusMeters,
-                    addressLabel = captured.addressLabel,
-                    isEnabled = perms.backgroundLocationGranted
-                )
+                val canEnable = perms.backgroundLocationGranted || currentConfig.hasWifi
                 preferencesRepository.saveHomeLocation(
                     latitude = captured.latitude,
                     longitude = captured.longitude,
                     radiusMeters = currentConfig.radiusMeters,
                     addressLabel = captured.addressLabel,
-                    enabled = perms.backgroundLocationGranted
+                    enabled = canEnable
                 )
-                if (perms.backgroundLocationGranted) {
-                    val regResult = geofenceManager.registerHomeGeofence(newConfig)
-                    bannerFlow.value = regResult.fold(
-                        onSuccess = { "Home set to ${captured.addressLabel} & geofence active!" },
-                        onFailure = { "Home saved, but geofence failed: ${it.message}" }
-                    )
+                val updated = preferencesRepository.getHomeConfig()
+                if (canEnable) {
+                    bannerFlow.value = geofenceCoordinator.reconcileDetectionMonitors(updated)
                 } else {
-                    bannerFlow.value = "Home saved (${captured.addressLabel}). Allow background location to activate radar."
+                    bannerFlow.value = "Home saved (${captured.addressLabel}). Allow background location to arm geofence."
                 }
             }.onFailure { err ->
                 bannerFlow.value = err.message ?: "Failed to read current location."
@@ -163,8 +234,8 @@ class GeofenceViewModel(
         viewModelScope.launch {
             preferencesRepository.updateRadius(radiusMeters)
             val updated = preferencesRepository.getHomeConfig()
-            if (updated.hasLocation && updated.isEnabled) {
-                geofenceManager.registerHomeGeofence(updated)
+            if (updated.isEnabled) {
+                geofenceCoordinator.reconcileDetectionMonitors(updated)
             }
         }
     }
@@ -172,24 +243,17 @@ class GeofenceViewModel(
     fun toggleGeofenceEnabled(enabled: Boolean) {
         viewModelScope.launch {
             val config = preferencesRepository.getHomeConfig()
-            if (!config.hasLocation) {
-                bannerFlow.value = "Set your Home location first."
+            if (enabled && !config.isConfiguredForActiveMode) {
+                bannerFlow.value = when (config.detectionMode) {
+                    DetectionMode.WIFI -> "Save your Home Wi-Fi first."
+                    DetectionMode.GEOFENCE -> "Set your Home GPS location first."
+                    DetectionMode.BOTH -> "Set Home GPS location or Home Wi-Fi first."
+                }
                 return@launch
             }
-            if (enabled) {
-                val result = geofenceManager.registerHomeGeofence(config.copy(isEnabled = true))
-                result.onSuccess {
-                    preferencesRepository.setGeofenceEnabled(true)
-                    bannerFlow.value = "Home geofence active."
-                }.onFailure { err ->
-                    preferencesRepository.setGeofenceEnabled(false)
-                    bannerFlow.value = err.message ?: "Could not activate geofence."
-                }
-            } else {
-                geofenceManager.removeHomeGeofence()
-                preferencesRepository.setGeofenceEnabled(false)
-                bannerFlow.value = "Home geofence paused."
-            }
+            preferencesRepository.setGeofenceEnabled(enabled)
+            val updated = preferencesRepository.getHomeConfig()
+            bannerFlow.value = geofenceCoordinator.reconcileDetectionMonitors(updated)
         }
     }
 
@@ -207,22 +271,56 @@ class GeofenceViewModel(
         }
     }
 
+    fun logWalkTestMarker(label: String) {
+        viewModelScope.launch {
+            loggingMarkerFlow.value = true
+            geofenceCoordinator.logManualMarker(label)
+            bannerFlow.value = "Logged marker: $label"
+            loggingMarkerFlow.value = false
+        }
+    }
+
+    fun clearDiagnosticLogs() {
+        viewModelScope.launch {
+            diagnosticLogger.clearAll()
+            bannerFlow.value = "Diagnostic log cleared."
+        }
+    }
+
+    suspend fun buildDiagnosticReportText(): String {
+        val state = uiState.value
+        val perms = readPermissions()
+        return diagnosticLogger.buildShareableReport(
+            homeConfig = state.homeConfig,
+            session = state.session,
+            pendingItemCount = state.pendingItemCount,
+            fineLocGranted = perms.fineLocationGranted,
+            bgLocGranted = perms.backgroundLocationGranted,
+            notifGranted = perms.notificationsGranted,
+            batteryUnrestricted = perms.batteryUnrestricted
+        )
+    }
+
     companion object {
         fun factory(
+            appContext: Context,
             groceryRepository: GroceryRepository,
             preferencesRepository: HomePreferencesRepository,
             geofenceManager: HomeGeofenceManager,
             notificationManager: ReminderNotificationManager,
-            geofenceCoordinator: GeofenceEventCoordinator
+            geofenceCoordinator: GeofenceEventCoordinator,
+            diagnosticLogger: DiagnosticLogger
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 return GeofenceViewModel(
+                    appContext = appContext,
                     groceryRepository = groceryRepository,
                     preferencesRepository = preferencesRepository,
                     geofenceManager = geofenceManager,
                     notificationManager = notificationManager,
-                    geofenceCoordinator = geofenceCoordinator
+                    geofenceCoordinator = geofenceCoordinator,
+                    diagnosticLogger = diagnosticLogger
                 ) as T
             }
         }

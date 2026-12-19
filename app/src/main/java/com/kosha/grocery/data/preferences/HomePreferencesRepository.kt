@@ -18,14 +18,34 @@ private val Context.koshaPrefsDataStore: DataStore<Preferences> by preferencesDa
     name = "kosha_home_preferences"
 )
 
+enum class DetectionMode(val label: String) {
+    GEOFENCE("Geofence"),
+    WIFI("Home Wi-Fi"),
+    BOTH("Both");
+
+    companion object {
+        fun fromNameOrDefault(name: String?): DetectionMode =
+            entries.firstOrNull { it.name == name } ?: GEOFENCE
+    }
+}
+
 data class HomeGeofenceConfig(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val radiusMeters: Float = 150f,
     val addressLabel: String = "",
+    val homeWifiSsid: String = "",
+    val detectionMode: DetectionMode = DetectionMode.GEOFENCE,
     val isEnabled: Boolean = false
 ) {
     val hasLocation: Boolean get() = latitude != null && longitude != null
+    val hasWifi: Boolean get() = homeWifiSsid.isNotBlank()
+    val isConfiguredForActiveMode: Boolean
+        get() = when (detectionMode) {
+            DetectionMode.GEOFENCE -> hasLocation
+            DetectionMode.WIFI -> hasWifi
+            DetectionMode.BOTH -> hasLocation || hasWifi
+        }
 }
 
 data class ReminderSessionState(
@@ -44,6 +64,8 @@ class HomePreferencesRepository(private val context: Context) {
         val HOME_LNG = doublePreferencesKey("home_lng")
         val HOME_RADIUS = floatPreferencesKey("home_radius_meters")
         val HOME_LABEL = stringPreferencesKey("home_address_label")
+        val HOME_WIFI_SSID = stringPreferencesKey("home_wifi_ssid")
+        val DETECTION_MODE = stringPreferencesKey("detection_mode")
         val GEOFENCE_ENABLED = booleanPreferencesKey("geofence_enabled")
         val PERMISSION_GUIDE_SEEN = booleanPreferencesKey("permission_guide_seen")
 
@@ -61,6 +83,8 @@ class HomePreferencesRepository(private val context: Context) {
             longitude = prefs[Keys.HOME_LNG],
             radiusMeters = prefs[Keys.HOME_RADIUS] ?: 150f,
             addressLabel = prefs[Keys.HOME_LABEL].orEmpty(),
+            homeWifiSsid = prefs[Keys.HOME_WIFI_SSID].orEmpty(),
+            detectionMode = DetectionMode.fromNameOrDefault(prefs[Keys.DETECTION_MODE]),
             isEnabled = prefs[Keys.GEOFENCE_ENABLED] ?: false
         )
     }
@@ -103,6 +127,19 @@ class HomePreferencesRepository(private val context: Context) {
             prefs[Keys.HOME_RADIUS] = radiusMeters
             prefs[Keys.HOME_LABEL] = addressLabel
             prefs[Keys.GEOFENCE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveHomeWifi(ssid: String, enabled: Boolean) {
+        context.koshaPrefsDataStore.edit { prefs ->
+            prefs[Keys.HOME_WIFI_SSID] = ssid
+            prefs[Keys.GEOFENCE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setDetectionMode(mode: DetectionMode) {
+        context.koshaPrefsDataStore.edit { prefs ->
+            prefs[Keys.DETECTION_MODE] = mode.name
         }
     }
 

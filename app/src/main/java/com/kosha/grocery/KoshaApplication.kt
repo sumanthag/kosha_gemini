@@ -5,6 +5,7 @@ import com.kosha.grocery.data.local.KoshaDatabase
 import com.kosha.grocery.data.preferences.HomePreferencesRepository
 import com.kosha.grocery.data.repository.GroceryRepository
 import com.kosha.grocery.data.repository.LocalGroceryRepository
+import com.kosha.grocery.diagnostics.DiagnosticLogger
 import com.kosha.grocery.geofence.GeofenceEventCoordinator
 import com.kosha.grocery.geofence.HomeGeofenceManager
 import com.kosha.grocery.geofence.ReminderNotificationManager
@@ -17,14 +18,17 @@ class KoshaContainer(application: Application) {
     private val database: KoshaDatabase = KoshaDatabase.build(application)
 
     val groceryRepository: GroceryRepository = LocalGroceryRepository(database.groceryDao())
+    val diagnosticLogger = DiagnosticLogger(application, database.diagnosticDao())
     val homePreferencesRepository = HomePreferencesRepository(application)
     val notificationManager = ReminderNotificationManager(application)
     val geofenceManager = HomeGeofenceManager(application)
     val geofenceCoordinator = GeofenceEventCoordinator(
+        context = application,
         groceryRepository = groceryRepository,
         preferencesRepository = homePreferencesRepository,
         notificationManager = notificationManager,
-        geofenceManager = geofenceManager
+        geofenceManager = geofenceManager,
+        diagnosticLogger = diagnosticLogger
     )
 }
 

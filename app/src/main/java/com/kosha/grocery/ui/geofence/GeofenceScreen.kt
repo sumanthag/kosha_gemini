@@ -1,6 +1,9 @@
 package com.kosha.grocery.ui.geofence
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -27,37 +30,50 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,11 +81,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.kosha.grocery.data.local.DiagnosticEventEntity
+import com.kosha.grocery.data.preferences.DetectionMode
+import kotlinx.coroutines.launch
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -79,11 +101,16 @@ import kotlin.math.roundToInt
 fun GeofenceScreen(
     uiState: GeofenceUiState,
     onRefreshPermissions: () -> Unit,
+    onSelectDetectionMode: (DetectionMode) -> Unit,
     onCaptureHomeLocation: () -> Unit,
+    onCaptureHomeWifi: () -> Unit,
     onRadiusChangeFinished: (Float) -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onSimulateLeave: () -> Unit,
     onSimulateReturn: () -> Unit,
+    onLogMarker: (String) -> Unit,
+    onClearDiagnostics: () -> Unit,
+    onBuildDiagnosticReport: suspend () -> String,
     onOpenPermissionGuide: () -> Unit,
     onClearBanner: () -> Unit,
     modifier: Modifier = Modifier
@@ -92,6 +119,7 @@ fun GeofenceScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     var sliderRadius by remember(uiState.homeConfig.radiusMeters) {
         mutableFloatStateOf(uiState.homeConfig.radiusMeters)
@@ -135,6 +163,11 @@ fun GeofenceScreen(
         context.startActivity(intent)
     }
 
+    val showGpsSetup = uiState.homeConfig.detectionMode == DetectionMode.GEOFENCE ||
+        uiState.homeConfig.detectionMode == DetectionMode.BOTH
+    val showWifiSetup = uiState.homeConfig.detectionMode == DetectionMode.WIFI ||
+        uiState.homeConfig.detectionMode == DetectionMode.BOTH
+
     Scaffold(
         modifier = modifier
             .fillMaxSize()
@@ -175,29 +208,60 @@ fun GeofenceScreen(
                 )
             }
 
-            item(key = "home_pin") {
-                HomeLocationSetupCard(
-                    uiState = uiState,
-                    sliderRadius = sliderRadius,
-                    onSliderChange = { sliderRadius = it },
-                    onSliderFinished = {
-                        val snapped = (sliderRadius / 50f).roundToInt() * 50f
-                        sliderRadius = snapped.coerceIn(100f, 500f)
-                        onRadiusChangeFinished(sliderRadius)
-                    },
-                    onCaptureHome = {
-                        if (!uiState.permissions.fineLocationGranted) {
-                            fineLocationLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            )
-                        } else {
-                            onCaptureHomeLocation()
-                        }
-                    }
+            item(key = "detection_mode") {
+                DetectionModeSelectorCard(
+                    selectedMode = uiState.homeConfig.detectionMode,
+                    onSelectMode = onSelectDetectionMode
                 )
+            }
+
+            if (showWifiSetup) {
+                item(key = "home_wifi") {
+                    HomeWifiSetupCard(
+                        savedSsid = uiState.homeConfig.homeWifiSsid,
+                        currentSsid = uiState.currentWifiSsid,
+                        hasFineLocation = uiState.permissions.fineLocationGranted,
+                        onCaptureWifi = {
+                            if (!uiState.permissions.fineLocationGranted) {
+                                fineLocationLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            } else {
+                                onCaptureHomeWifi()
+                            }
+                        }
+                    )
+                }
+            }
+
+            if (showGpsSetup) {
+                item(key = "home_pin") {
+                    HomeLocationSetupCard(
+                        uiState = uiState,
+                        sliderRadius = sliderRadius,
+                        onSliderChange = { sliderRadius = it },
+                        onSliderFinished = {
+                            val snapped = (sliderRadius / 50f).roundToInt() * 50f
+                            sliderRadius = snapped.coerceIn(100f, 500f)
+                            onRadiusChangeFinished(sliderRadius)
+                        },
+                        onCaptureHome = {
+                            if (!uiState.permissions.fineLocationGranted) {
+                                fineLocationLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            } else {
+                                onCaptureHomeLocation()
+                            }
+                        }
+                    )
+                }
             }
 
             item(key = "permissions") {
@@ -240,6 +304,34 @@ fun GeofenceScreen(
                 )
             }
 
+            item(key = "diagnostics") {
+                FieldDiagnosticsCard(
+                    events = uiState.diagnosticEvents,
+                    isLoggingMarker = uiState.isLoggingMarker,
+                    onLogMarker = onLogMarker,
+                    onCopyReport = {
+                        scope.launch {
+                            val report = onBuildDiagnosticReport()
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Kosha Diagnostic Report", report))
+                            snackbarHostState.showSnackbar("Copied diagnostic report (${uiState.diagnosticEvents.size} events)")
+                        }
+                    },
+                    onShareReport = {
+                        scope.launch {
+                            val report = onBuildDiagnosticReport()
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Kosha Field Test Diagnostic Report")
+                                putExtra(Intent.EXTRA_TEXT, report)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share Kosha Diagnostics"))
+                        }
+                    },
+                    onClear = onClearDiagnostics
+                )
+            }
+
             item(key = "simulator") {
                 PilotSimulatorCard(
                     pendingCount = uiState.pendingItemCount,
@@ -264,29 +356,32 @@ private fun RadarHeroCard(
     uiState: GeofenceUiState,
     onToggleEnabled: (Boolean) -> Unit
 ) {
+    val armed = uiState.homeConfig.isEnabled && uiState.homeConfig.isConfiguredForActiveMode
     val containerColor = when {
         uiState.session.isNotificationActive -> MaterialTheme.colorScheme.tertiaryContainer
-        uiState.homeConfig.isEnabled && uiState.homeConfig.hasLocation -> MaterialTheme.colorScheme.primaryContainer
+        armed -> MaterialTheme.colorScheme.primaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val contentColor = when {
         uiState.session.isNotificationActive -> MaterialTheme.colorScheme.onTertiaryContainer
-        uiState.homeConfig.isEnabled && uiState.homeConfig.hasLocation -> MaterialTheme.colorScheme.onPrimaryContainer
+        armed -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
 
+    val modeLabel = uiState.homeConfig.detectionMode.label
     val title = when {
         uiState.session.isNotificationActive -> "Out · Silent Reminder Active"
         uiState.session.isAwayFromHome -> "Away from Home"
-        uiState.homeConfig.isEnabled && uiState.homeConfig.hasLocation -> "At Home · Radar Armed"
-        uiState.homeConfig.hasLocation -> "Home Saved · Radar Paused"
-        else -> "Home Not Set Yet"
+        armed -> "At Home · $modeLabel Armed"
+        uiState.homeConfig.isConfiguredForActiveMode -> "Home Saved · Radar Paused"
+        else -> "Set Up $modeLabel Below"
     }
 
     val icon = when {
         uiState.session.isNotificationActive -> Icons.Rounded.NotificationsActive
         uiState.session.isAwayFromHome -> Icons.AutoMirrored.Rounded.DirectionsWalk
-        uiState.homeConfig.isEnabled && uiState.homeConfig.hasLocation -> Icons.Rounded.Home
+        armed && uiState.homeConfig.detectionMode == DetectionMode.WIFI -> Icons.Rounded.Wifi
+        armed -> Icons.Rounded.Home
         else -> Icons.Rounded.Radar
     }
 
@@ -334,7 +429,7 @@ private fun RadarHeroCard(
                     }
                 }
 
-                if (uiState.homeConfig.hasLocation) {
+                if (uiState.homeConfig.isConfiguredForActiveMode) {
                     Switch(
                         checked = uiState.homeConfig.isEnabled,
                         onCheckedChange = onToggleEnabled
@@ -373,6 +468,133 @@ private fun RadarHeroCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetectionModeSelectorCard(
+    selectedMode: DetectionMode,
+    onSelectMode: (DetectionMode) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Detection Method", style = MaterialTheme.typography.titleMedium)
+
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                DetectionMode.entries.forEachIndexed { index, mode ->
+                    SegmentedButton(
+                        selected = selectedMode == mode,
+                        onClick = { onSelectMode(mode) },
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = index,
+                            count = DetectionMode.entries.size
+                        ),
+                        label = { Text(mode.label, maxLines = 1) }
+                    )
+                }
+            }
+
+            val helper = when (selectedMode) {
+                DetectionMode.GEOFENCE -> "Uses Android's low-power GPS geofence (~150 m). No persistent status notification."
+                DetectionMode.WIFI -> "Detects leaving 60 s after dropping off Home Wi-Fi and auto-dismisses within seconds of reconnecting back home."
+                DetectionMode.BOTH -> "Hybrid: whichever triggers first posts one deduplicated reminder; great for comparing Wi-Fi vs. Geofence in Field Diagnostics!"
+            }
+            Text(
+                text = helper,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeWifiSetupCard(
+    savedSsid: String,
+    currentSsid: String?,
+    hasFineLocation: Boolean,
+    onCaptureWifi: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Wifi,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text("Home Wi-Fi Network", style = MaterialTheme.typography.titleMedium)
+            }
+
+            if (savedSsid.isNotBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Saved: $savedSsid",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = if (currentSsid != null) {
+                            "Currently connected to: $currentSsid"
+                        } else {
+                            "Currently not on Wi-Fi (or Device Location is off)"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                Text(
+                    text = if (currentSsid != null) {
+                        "Detected Wi-Fi \"$currentSsid\". Save it so Kosha knows when you leave and return home."
+                    } else {
+                        "Connect to your home Wi-Fi and tap below to lock it in."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Button(
+                onClick = onCaptureWifi,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                contentPadding = PaddingValues(vertical = 14.dp)
+            ) {
+                Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    when {
+                        !hasFineLocation -> "Allow Location to Read Wi-Fi Name"
+                        savedSsid.isNotBlank() -> "Update Home Wi-Fi to Current"
+                        else -> "Use Current Wi-Fi as Home"
+                    }
+                )
+            }
+
+            Text(
+                text = "Includes a 60 s disconnect debounce (ignores brief router blips) and skips triggering if you manually turn Wi-Fi off at home.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 @Composable
 private fun HomeLocationSetupCard(
     uiState: GeofenceUiState,
@@ -399,7 +621,7 @@ private fun HomeLocationSetupCard(
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary
                 )
-                Text("Home Location", style = MaterialTheme.typography.titleMedium)
+                Text("Home GPS Geofence", style = MaterialTheme.typography.titleMedium)
             }
 
             if (uiState.homeConfig.hasLocation) {
@@ -479,6 +701,235 @@ private fun HomeLocationSetupCard(
 }
 
 @Composable
+private fun FieldDiagnosticsCard(
+    events: List<DiagnosticEventEntity>,
+    isLoggingMarker: Boolean,
+    onLogMarker: (String) -> Unit,
+    onCopyReport: () -> Unit,
+    onShareReport: () -> Unit,
+    onClear: () -> Unit
+) {
+    var showAll by remember { mutableStateOf(false) }
+    val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
+    val visibleEvents = if (showAll) events else events.take(8)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BugReport,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column {
+                        Text("Field Test Diagnostics", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "${events.size} captured events (persisted across reboots)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "Tap a marker as you walk out or return home to measure exact Geofence & Wi-Fi trigger latency.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            // Walk-test timestamp markers
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = { onLogMarker("Stepping out of Home") },
+                    enabled = !isLoggingMarker,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(vertical = 10.dp)
+                ) {
+                    Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Mark: Left")
+                }
+                OutlinedButton(
+                    onClick = { onLogMarker("Back at Home door") },
+                    enabled = !isLoggingMarker,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(vertical = 10.dp)
+                ) {
+                    Icon(Icons.Rounded.Home, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Mark: Home")
+                }
+            }
+
+            // Copy / Share / Clear bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onCopyReport,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(vertical = 8.dp)
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Copy")
+                }
+                FilledTonalButton(
+                    onClick = onShareReport,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(vertical = 8.dp)
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Share")
+                }
+                OutlinedButton(
+                    onClick = onClear,
+                    enabled = events.isNotEmpty(),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear logs", modifier = Modifier.size(18.dp))
+                }
+            }
+
+            if (events.isEmpty()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest
+                ) {
+                    Text(
+                        text = "No events captured yet. Arm Home Radar, tap \"Mark: Left\" when heading out, and Kosha will record every Geofence, Wi-Fi, and notification event automatically.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        visibleEvents.forEachIndexed { idx, ev ->
+                            DiagnosticEventRow(
+                                event = ev,
+                                timeText = timeFmt.format(Date(ev.timestampMs))
+                            )
+                            if (idx < visibleEvents.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            }
+                        }
+
+                        if (events.size > 8) {
+                            TextButton(
+                                onClick = { showAll = !showAll },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
+                                Text(if (showAll) "Show less" else "Show all ${events.size} events")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticEventRow(
+    event: DiagnosticEventEntity,
+    timeText: String
+) {
+    val (badgeBg, badgeFg) = when (event.source) {
+        "GEOFENCE" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+        "WIFI" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        "NOTIF" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        "MARKER" -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = badgeBg,
+                    contentColor = badgeFg
+                ) {
+                    Text(
+                        text = event.source,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+                Text(
+                    text = event.eventType,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Text(
+            text = event.summary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        if (event.metadata.isNotBlank()) {
+            Text(
+                text = event.metadata,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
 private fun PermissionsCard(
     permissions: PermissionStatus,
     isOnePlusDevice: Boolean,
@@ -549,7 +1000,7 @@ private fun PermissionsCard(
 
             PermissionRow(
                 title = "Precise Location",
-                subtitle = "Pins your Home coordinates accurately",
+                subtitle = "Pins Home GPS and lets Android reveal your Home Wi-Fi name",
                 granted = permissions.fineLocationGranted,
                 actionLabel = "Allow",
                 onAction = onRequestFineLocation
