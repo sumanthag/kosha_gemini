@@ -234,6 +234,7 @@ private fun KoshaRootApp(container: KoshaContainer) {
                     onSimulateLeave = geofenceViewModel::simulateLeaveHome,
                     onSimulateReturn = geofenceViewModel::simulateReturnHome,
                     onLogMarker = geofenceViewModel::logWalkTestMarker,
+                    onResetForFreshTest = geofenceViewModel::resetForFreshTest,
                     onClearDiagnostics = geofenceViewModel::clearDiagnosticLogs,
                     onBuildDiagnosticReport = geofenceViewModel::buildDiagnosticReportText,
                     onOpenPermissionGuide = { showGuideManually = true },

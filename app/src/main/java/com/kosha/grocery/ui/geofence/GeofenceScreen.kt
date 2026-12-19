@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Wifi
@@ -112,6 +113,7 @@ fun GeofenceScreen(
     onSimulateLeave: () -> Unit,
     onSimulateReturn: () -> Unit,
     onLogMarker: (String) -> Unit,
+    onResetForFreshTest: () -> Unit,
     onClearDiagnostics: () -> Unit,
     onBuildDiagnosticReport: suspend () -> String,
     onOpenPermissionGuide: () -> Unit,
@@ -319,6 +321,7 @@ fun GeofenceScreen(
                     events = uiState.diagnosticEvents,
                     isLoggingMarker = uiState.isLoggingMarker,
                     onLogMarker = onLogMarker,
+                    onResetForFreshTest = onResetForFreshTest,
                     onCopyReport = {
                         scope.launch {
                             val report = onBuildDiagnosticReport()
@@ -773,6 +776,7 @@ private fun FieldDiagnosticsCard(
     events: List<DiagnosticEventEntity>,
     isLoggingMarker: Boolean,
     onLogMarker: (String) -> Unit,
+    onResetForFreshTest: () -> Unit,
     onCopyReport: () -> Unit,
     onShareReport: () -> Unit,
     onClear: () -> Unit
@@ -816,10 +820,22 @@ private fun FieldDiagnosticsCard(
             }
 
             Text(
-                text = "Tap a marker as you walk out or return home to measure exact Geofence & Wi-Fi trigger latency.",
+                text = "Tap Reset before heading out, then tap Mark: Left at your door to measure exact Geofence & Wi-Fi latency.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            // 1-tap clean slate reset button
+            Button(
+                onClick = onResetForFreshTest,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                contentPadding = PaddingValues(vertical = 12.dp)
+            ) {
+                Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Reset to At Home & Clear Log")
+            }
 
             // Walk-test timestamp markers
             Row(

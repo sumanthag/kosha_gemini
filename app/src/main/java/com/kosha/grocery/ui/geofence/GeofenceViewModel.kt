@@ -303,6 +303,13 @@ class GeofenceViewModel(
         }
     }
 
+    fun resetForFreshTest() {
+        viewModelScope.launch {
+            currentWifiFlow.value = readCurrentWifi()
+            bannerFlow.value = geofenceCoordinator.resetForFreshFieldTest()
+        }
+    }
+
     suspend fun buildDiagnosticReportText(): String {
         val state = uiState.value
         val perms = readPermissions()

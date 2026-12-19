@@ -522,6 +522,34 @@ class GeofenceEventCoordinator(
         )
     }
 
+    suspend fun resetForFreshFieldTest(): String {
+        val now = System.currentTimeMillis()
+        ReminderTimerWorker.cancelAllTimers(context)
+        notificationManager.cancelReminder()
+        preferencesRepository.updateReminderSession {
+            com.kosha.grocery.data.preferences.ReminderSessionState(
+                isAwayFromHome = false,
+                isExitDelayPending = false,
+                isNotificationActive = false,
+                isReturnWrapUpPending = false,
+                userInteracted = false,
+                lastTransitionAtMs = now,
+                lastEventSummary = "Reset to At Home — ready for field test",
+                snoozedUntilMs = 0L
+            )
+        }
+        diagnosticLogger.clearAll()
+        val config = preferencesRepository.getHomeConfig()
+        diagnosticLogger.log(
+            source = "SYSTEM",
+            eventType = "FIELD_TEST_RESET",
+            summary = "Reset session to At Home, cleared timers/snooze/logs",
+            metadata = "mode=${config.detectionMode.name}, exitDelay=${config.exitDelayMinutes}m, enabled=${config.isEnabled}"
+        )
+        val status = reconcileDetectionMonitors(config)
+        return "Reset to At Home · $status"
+    }
+
     suspend fun reregisterGeofenceIfEnabled() {
         diagnosticLogger.log(
             source = "SYSTEM",
